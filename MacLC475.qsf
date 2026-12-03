@@ -280,7 +280,10 @@ set_global_assignment -name VERILOG_MACRO "CPU_AP68040=1"
 set_global_assignment -name VERILOG_MACRO "SWIM2=1"
 # VRAM in SDRAM (rtl/vram_scan.sv) instead of DDR3 (rtl/vram_ddr3.sv): needs a 64 MB or larger module
 set_global_assignment -name VERILOG_MACRO "VRAM_SDRAM=1"
-set_global_assignment -name QIP_FILE rtl/swim2.qip
+# The floppy: the SE/30 core's drive and image chain on a SWIM2 (rtl/lc475_floppy.v).
+# Without FLOPPY_SE30, the SWIM2 stack: replace floppy_se30.qip with swim2.qip.
+set_global_assignment -name VERILOG_MACRO "FLOPPY_SE30=1"
+set_global_assignment -name QIP_FILE rtl/floppy_se30.qip
 set_global_assignment -name SYNTH_RESOURCE_AWARE_INFERENCE_FOR_BLOCK_RAM OFF
 
 set_global_assignment -name TOP_LEVEL_ENTITY sys_top

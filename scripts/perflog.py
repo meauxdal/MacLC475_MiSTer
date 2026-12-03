@@ -41,6 +41,19 @@ XW, XN = 27, 14
 # 2^18 clocks, about 10.5 ms); the counter rows keep their own interval.
 PW = 23
 PROF_POLL = 0.008
+# Words 34-161: the exception recorder (perf_counters.sv; cores from
+# 2026-11-30): 64 rows of {PC, fault address} {vector/format/SR, time}, rows
+# 0-47 the first 48 exceptions since the CPU's reset (other than A-line,
+# TRAP #n, interrupts and trace), 48-63 a ring of every later one; word 162
+# {count, rows used/ring next/$A5}.  Whenever the count changes it is printed
+# as "XN,t,seq,count" and one "X,t,seq,n,row,pc,addr,vector,format,sr,time_ms"
+# line per row in order (n the exception's number since reset).
+XR_W = 34
+XR_ROWS = 64
+VEC = {1: 'buserr(fetch)', 2: 'access error', 3: 'address error', 4: 'illegal',
+       5: 'zero divide', 6: 'CHK', 7: 'TRAPV', 8: 'privilege', 11: 'F-line',
+       13: 'coprocessor', 14: 'format', 15: 'uninit irq', 24: 'spurious',
+       0xFE: 'fetch ATC fault'}
 
 interval = float(sys.argv[1]) if len(sys.argv) > 1 else 1.0
 duration = float(sys.argv[2]) if len(sys.argv) > 2 else 0.0
@@ -75,6 +88,41 @@ def prof_line(now):
     print("P,%.3f,%d," % (now, seq) + ",".join(sl), flush=True)
 
 
+def xrec_lines(now):
+    """The exception recorder, if its count changed: 'XN' and 'X' lines."""
+    global xr_count
+    for _ in range(20):
+        a = struct.unpack_from("<%dI" % ((XR_ROWS * 2 + 1) * 2), mem, XR_W * 8)
+        time.sleep(0.002)
+        b = struct.unpack_from("<%dI" % ((XR_ROWS * 2 + 1) * 2), mem, XR_W * 8)
+        if a == b:
+            break
+    else:
+        return
+    seq = struct.unpack_from("<I", mem, 4)[0]
+    count, info = a[-2], a[-1]
+    if (info & 0xFF) != 0xA5 or count == xr_count:
+        return
+    xr_count = count
+    first = (info >> 24) & 0x3F
+    ring = 48 + ((info >> 8) & 0xF)
+    print("XN,%.3f,%d,%d" % (now, seq, count), flush=True)
+    order = list(range(first))
+    later = max(0, count - 48)
+    if later >= 16:
+        order += [48 + (ring - 48 + k) % 16 for k in range(16)]
+    else:
+        order += list(range(48, 48 + later))
+    for i, r in enumerate(order):
+        pc, addr, vf, tm = a[4 * r], a[4 * r + 1], a[4 * r + 2], a[4 * r + 3]
+        n = i + 1 if r < 48 else count - (len(order) - 1 - i)
+        vec, fmt, sr = vf >> 24, (vf >> 20) & 0xF, vf & 0xFFFF
+        print("X,%.3f,%d,%d,%d,%08X,%08X,%d %s,%X,%04X,%.3f" %
+              (now, seq, n, r, pc, addr, vec, VEC.get(vec, ''), fmt, sr, tm * 256 / 25e3),
+              flush=True)
+
+
+xr_count = None
 prof_seq = None
 print("t,seq," + ",".join("c%d" % i for i in range(N + XN)), flush=True)
 last_seq = None
@@ -90,6 +138,7 @@ try:
             time.sleep(PROF_POLL)
         s = snapshot()
         now = time.time()
+        xrec_lines(now)
         if s is None:
             print("perflog: no snapshot at 0x%08X (not a debug core with "
                   "the DDR3 export?)" % PHYS, file=sys.stderr, flush=True)

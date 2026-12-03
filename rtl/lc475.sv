@@ -169,7 +169,7 @@ module lc475
 	input         perf_clear,
 	input         perf_freeze,
 	input  [11:0] perf_vram_ev,
-	input   [5:0] perf_rd_idx,        // one counter by number, for the DDR3
+	input   [8:0] perf_rd_idx,        // one counter by number, for the DDR3
 	output [31:0] perf_rd_data,       // snapshot (MacLC475.sv perf_ddr_*)
 	input  [15:0] video_platform_status,
 

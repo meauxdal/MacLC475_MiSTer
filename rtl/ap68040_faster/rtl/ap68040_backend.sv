@@ -162,6 +162,10 @@ module ap68040_backend
 	output logic        dbg_retire2,    // ... and a second instruction (the second slot)
 	output logic        halted,
 	output logic [255:0] dbg_trap,      // last F-line / illegal trap (diag)
+	// observation only: an exception taken from WB other than A-line, TRAP #n
+	// and the refetches (interrupts and trace never come from WB):
+	// {strobe, vector, format, SR before, PC stacked, fault address}
+	output logic  [92:0] dbg_xev,
 	// observation only, for perf counters: [0] a conditional branch (Bcc,
 	// DBcc) leaves EX, [1] the same guessed wrong, [2] any other branch,
 	// jump or return leaves EX guessed wrong, [3] the pacer holds EX this
@@ -1892,6 +1896,9 @@ always_ff @(posedge clk) begin
 		end
 	end
 end
+wire xev_go = adv_wb && wb_is_exc && !wb_refetch && !dbl_fault && !halted &&
+              (wb_exc != 8'd10) && !(wb_exc >= 8'd32 && wb_exc < 8'd48) && (wb_exc != EXC_SNR);
+assign dbg_xev = {xev_go, x_vec, x_fmt, x_osr, x_pc, x_addr};
 assign dbg_trap = {96'd0,
                    tr_hpc,
                    32'd0,
