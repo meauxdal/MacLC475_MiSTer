@@ -76,14 +76,7 @@ localparam CONF_STR = {
 	"O[52:49],Memory,4MB,5MB,6MB,8MB,12MB,20MB,36MB,68MB,100MB;",
 	"-;",
 
-`ifndef ETHERNET_OFF
-	"P1,Machine;",
-	"P1-;",
-	"P1O[6],Ethernet,Off,On;",
-	"P1O[8:7],Network interface,eth0,eth1,wlan0,tap0;",
-`endif
-
-	"P2,Video;",
+	"P2,Audio & Video;",
 	"P2-;",
 `ifndef VIDEO_512_OFF
 `ifdef VRAM_BRAM
@@ -96,13 +89,13 @@ localparam CONF_STR = {
 	"P2O[13:12],Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
 
 `ifndef MT32PI_OFF
-	"P4,Audio;",
-	"P4-;",
-	"P4O[35],Use MT32-pi,Yes,No;",
-	"P4O[36],Synth,Munt,FluidSynth;",
-	"P4O[38:37],Munt ROM,MT-32 v1,MT-32 v2,CM-32L;",
-	"P4O[41:39],SoundFont,0,1,2,3,4,5,6,7;",
-	"P4O[43:42],Show Info,No,Yes,LCD-On,LCD-Auto;",
+	"P2-;",
+	"P2-,MT32-pi;",
+	"P2O[35],Use MT32-pi,Yes,No;",
+	"P2O[36],Synth,Munt,FluidSynth;",
+	"P2O[38:37],Munt ROM,MT-32 v1,MT-32 v2,CM-32L;",
+	"P2O[41:39],SoundFont,0,1,2,3,4,5,6,7;",
+	"P2O[43:42],Show Info,No,Yes,LCD-On,LCD-Auto;",
 `endif
 
 	"P5,Advanced;",
@@ -110,6 +103,11 @@ localparam CONF_STR = {
 	"P5F0,ROM,Load ROM;",
 	"P5-;",
 	"P5SC2,NVR,PRAM image;",
+`ifndef ETHERNET_OFF
+	"P5-;",
+	"P5O[6],Ethernet,Off,On;",
+	"P5O[8:7],Network interface,eth0,eth1,wlan0,tap0;",
+`endif
 	"P5-;",
 	"P5O[17],Swap Alt/Win keys,No,Yes;",
 `ifdef SWIM2
