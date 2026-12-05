@@ -56,39 +56,40 @@ wire [1:0] ar;
 
 `include "build_id.v"
 localparam CONF_STR = {
-	// UART modes for PPP, MidiLink and the SCC's MIDI clock path.
 	"MacLC475;UART57600:115200,MIDI;",
 	"-;",
-	// SC remembers mounts; S leaves the floppy unmounted at the next start.
-	// CUE/BIN/CHD require Main's Mac CD layer.
-	"SC0,HDAVHD,Pri. disk (ID 0);",
-	"SC1,HDAVHD,Disk (ID 1);",
+
+	"SC0,HDAIMGVHD,Pri. disk (ID 0);", 	// SC remembers mounts across restarts
+	"SC1,HDAIMGVHD,Disk (ID 1);",
 	"SC4,ISOTO*CUEBINCHD,CD-ROM (ID 3);",
+	"-;",
+
 `ifdef FLOPPY_SE30
-	"S6,DSKIMGIMADC4,Floppy disk;",
+	"S6,DSKIM*DC*,Floppy disk;",        // S unmounts at next restart
 	"O[18],Floppy Write Protect,Off,On;",
 `elsif SWIM2
-	"S6,DSKIMGIMADC4MO*,Floppy disk;",
+	"S6,DSKIM*DC*,Floppy disk;",
 	"O[18],Floppy Write Protect,Off,On;",
 `endif
-	"F0,ROM,Load ROM;",
 	"-;",
+
 	"O[52:49],Memory,4MB,5MB,6MB,8MB,12MB,20MB,36MB,68MB,100MB;",
-`ifndef ETHERNET_OFF
-	"O[8:7],Network interface,eth0,eth1,wlan0,tap0;",
-`endif
 	"-;",
+
 `ifndef ETHERNET_OFF
 	"P1,Machine;",
+	"P1-;",
 	"P1O[6],Ethernet,Off,On;",
+	"P1O[8:7],Network interface,eth0,eth1,wlan0,tap0;",
 `endif
 
 	"P2,Video;",
+	"P2-;",
 `ifndef VIDEO_512_OFF
 `ifdef VRAM_BRAM
-	"P2O[5],Monitor,13-inch 640x480,12-inch 512x384;",
+	"P2O[5],Monitor,640x480p,640x480i,512x384p;",   // needs 512x384i
 `else
-	"P2O[5:4],Monitor,13-inch 640x480,NTSC 640x480i,12-inch 512x384;",
+	"P2O[5:4],Monitor,640x480p,640x480i,512x384p;", // needs 512x384i
 `endif
 `endif
 	"P2O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
@@ -96,6 +97,7 @@ localparam CONF_STR = {
 
 `ifndef MT32PI_OFF
 	"P4,Audio;",
+	"P4-;",
 	"P4O[35],Use MT32-pi,Yes,No;",
 	"P4O[36],Synth,Munt,FluidSynth;",
 	"P4O[38:37],Munt ROM,MT-32 v1,MT-32 v2,CM-32L;",
@@ -104,6 +106,9 @@ localparam CONF_STR = {
 `endif
 
 	"P5,Advanced;",
+	"P5-;",
+	"P5F0,ROM,Load ROM;",
+	"P5-;",
 	"P5SC2,NVR,PRAM image;",
 	"P5-;",
 	"P5O[17],Swap Alt/Win keys,No,Yes;",
@@ -123,8 +128,8 @@ localparam CONF_STR = {
 	"P9O[47],Perf counting,Run,Freeze;",
 	"P9T[48],Clear perf counters;",
 `endif
-
 	"-;",
+
 	"h1-,Changes pending;",
 	"R[0],Apply and reset;",
 
