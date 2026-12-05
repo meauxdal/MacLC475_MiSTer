@@ -57,7 +57,7 @@ module lc475
 	// 0=4 MB, 1=5 MB, 2=6 MB, 3=8 MB, 4=12 MB, 5=20 MB, 6=36 MB,
 	// 7=68 MB, 8=100 MB.
 	input   [3:0] ram_cfg,
-	input   [1:0] mon_sel,       // DAFB monitor (dafb.sv): 0 = 13" 640x480, 1 = 12" 512x384
+	input   [2:0] mon_sel,       // DAFB monitor, see dafb.sv
 
 	// platform memory beat port
 	output reg        mem_req,
@@ -108,6 +108,7 @@ module lc475
 	output      [7:0] VGA_B,
 	output            VGA_HS,
 	output            VGA_VS,
+	output            VGA_F1,
 	output            VGA_HB,
 	output            VGA_VB,
 	output            CE_PIXEL,
@@ -650,6 +651,7 @@ dafb dafb (
 	.vga_b(VGA_B),
 	.vga_hs(VGA_HS),
 	.vga_vs(VGA_VS),
+	.vga_f1(VGA_F1),
 	.vga_hb(VGA_HB),
 	.vga_vb(VGA_VB),
 	.ce_pixel(CE_PIXEL)

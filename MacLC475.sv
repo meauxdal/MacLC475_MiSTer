@@ -36,7 +36,6 @@ assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 // User-port MIDI and optional MT32-pi are wired below with the SCC UART.
 
 assign VGA_SL = 0;
-assign VGA_F1 = 0;
 assign VGA_SCALER  = 0;
 assign VGA_DISABLE = 0;
 assign HDMI_FREEZE = 0;
@@ -86,7 +85,11 @@ localparam CONF_STR = {
 
 	"P2,Video;",
 `ifndef VIDEO_512_OFF
+`ifdef VRAM_BRAM
 	"P2O[5],Monitor,13-inch 640x480,12-inch 512x384;",
+`else
+	"P2O[5:4],Monitor,13-inch 640x480,NTSC 640x480i,12-inch 512x384;",
+`endif
 `endif
 	"P2O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 	"P2O[13:12],Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
@@ -390,7 +393,7 @@ pll_video pllv
 // ALMs), the area lever for CPU builds that keep the CD-ROM target.
 assign reconfig_to_pll = 64'd0;
 wire   pix_quiet = 1'b0;
-wire   mon_12in  = 1'b0;
+wire [2:0] monitor = 3'd0;
 `else
 wire        pixcfg_waitrequest;
 reg         pixcfg_write = 0;
@@ -418,9 +421,16 @@ pll_cfg_hdmi pll_video_cfg
 // 15.664 MHz.
 // The monitor is latched under reset like the RAM size (ram_cfg below):
 // the ROM reads the DAFB sense lines once at boot.
-reg mon_12in = 1'b0;
-always @(posedge clk_sys) if (reset) mon_12in <= status[5];
-wire [31:0] pix_c0 = mon_12in ? 32'h00021716 : 32'h00000E0E;
+reg [2:0] monitor = 3'd0;
+`ifdef VRAM_BRAM
+wire [2:0] monitor_osd = status[5] ? 3'd1 : 3'd0;
+`else
+wire [2:0] monitor_osd = status[5] ? 3'd1 : status[4] ? 3'd4 : 3'd0;
+`endif
+always @(posedge clk_sys) if (reset) monitor <= monitor_osd;
+// NTSC: /57 = 12.3667 MHz, 786 samples per line at 59.94 fields/s.
+wire [31:0] pix_c0 = (monitor == 3'd4) ? 32'h00021D1C :
+                     (monitor == 3'd1) ? 32'h00021716 : 32'h00000E0E;
 
 // The retarget never drops PLL lock (the VCO is untouched), so the scanout
 // would step to the new rate mid-frame and Main's vsync_adjust would
@@ -684,7 +694,7 @@ end
 // Only settings latched under reset need the pending indicator.
 assign settings_pending = (ram_cfg != ram_cfg_osd)
 `ifndef VIDEO_512_OFF
-	|| (mon_12in != status[5])
+	|| (monitor != monitor_osd)
 `endif
 `ifndef ETHERNET_OFF
 	|| (eth_ena != status[6])
@@ -712,7 +722,7 @@ lc475 #(.AP040_HAS_FPU(0), .CLK_HZ(SYS_CLK_HZ), .RAM_ADDR_BITS(RAM_ADDR_BITS), .
 	.clk_vid(clk_vid),
 	.nreset_vid(nreset_vid),
 	.ram_cfg(ram_cfg),
-	.mon_sel({1'b0, mon_12in}),
+	.mon_sel(monitor),
 
 	.mem_req(mem_req),
 	.mem_write(mem_write),
@@ -755,6 +765,7 @@ lc475 #(.AP040_HAS_FPU(0), .CLK_HZ(SYS_CLK_HZ), .RAM_ADDR_BITS(RAM_ADDR_BITS), .
 	.VGA_B(mac_vga_b),
 	.VGA_HS(VGA_HS),
 	.VGA_VS(VGA_VS),
+	.VGA_F1(VGA_F1),
 	.VGA_HB(m_hblank),
 	.VGA_VB(m_vblank),
 	.CE_PIXEL(CE_PIXEL),

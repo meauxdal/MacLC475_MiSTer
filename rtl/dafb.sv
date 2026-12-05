@@ -43,13 +43,13 @@ module dafb
 	// reset, because a real Quadra samples the sense lines only in the ROM's
 	// boot probe and QuickDraw lays out for the boot geometry.  It picks
 	// both the sense-register answer and the scanout timing (clk_vid is
-	// retargeted to the matching dot clock by MacLC475.sv; LC 475 offers
-	// only 0 and 1 so far):
+	// retargeted to the matching dot clock by MacLC475.sv):
 	//   0  13" RGB    640x480   sense code 6
 	//   1  12" RGB    512x384   sense code 2
 	//   2  16" RGB    832x624   extended sense 0x2D (sense 0 and 2 tied)
 	//   3  21" RGB   1152x870   sense code 0
-	input   [1:0] mon_sel,
+	//   4  NTSC      640x480i  sense code 4
+	input   [2:0] mon_sel,
 	input         diagnostic,
 	input  [63:0] diagnostic_status,
 	input  [31:0] diagnostic_platform,
@@ -87,6 +87,7 @@ module dafb
 	output  [7:0] vga_b,
 	output reg    vga_hs,
 	output reg    vga_vs,
+	output reg    vga_f1,
 	output        vga_hb,
 	output        vga_vb,
 	output        ce_pixel
@@ -97,9 +98,9 @@ module dafb
 //----------------------------------------------------------------------------
 reg [20:0] fb_base;
 reg [13:0] stride;               // bytes
-assign vid_stride = stride;
 reg  [2:0] sense_drive;          // last value written to the sense register
 reg [11:0] timing_ctrl, config_r, swatch_mode, test_r, swatch_test;
+assign vid_stride = (mon_sel == 3'd4 && config_r[2]) ? (stride >> 1) : stride;
 reg [11:0] hparam [0:9];
 reg [11:0] vparam [0:6];
 // MAME's DAFB has VBL on status bit 0 (clear at +$114); QEMU's macfb has
@@ -158,10 +159,11 @@ wire vbl_start;
 // macfb_sense_read is the same model).  The 16" RGB ties sense 0 to sense 2,
 // which reads as Apple's extended code 0x2D (10 11 01).
 wire [2:0] sense_low  = ~sense_drive;                     // lines driven low
-wire [2:0] sense_code = (mon_sel == 2'd1) ? 3'd2 :
-                        (mon_sel == 2'd2) ? 3'd7 :
-                        (mon_sel == 2'd3) ? 3'd0 : 3'd6;
-wire [2:0] sense_tied = ((mon_sel == 2'd2) && (sense_low[0] | sense_low[2])) ? 3'b101 : 3'b000;
+wire [2:0] sense_code = (mon_sel == 3'd1) ? 3'd2 :
+                        (mon_sel == 3'd2) ? 3'd7 :
+                        (mon_sel == 3'd3) ? 3'd0 :
+                        (mon_sel == 3'd4) ? 3'd4 : 3'd6;
+wire [2:0] sense_tied = ((mon_sel == 3'd2) && (sense_low[0] | sense_low[2])) ? 3'b101 : 3'b000;
 wire [2:0] sense_rd   = ~sense_code | sense_low | sense_tied;
 
 always @(posedge clk) begin
@@ -330,12 +332,14 @@ end
 reg [20:0] fb_base_meta, fb_base_v;
 reg [13:0] stride_meta,  stride_v;
 reg  [2:0] mode_meta,    mode_v;
-reg  [1:0] mon_meta,     mon_v;
+reg  [2:0] mon_meta,     mon_v;
+reg        interlace_meta, interlace_v;
 always @(posedge clk_vid) begin
 	fb_base_meta <= fb_base; fb_base_v <= fb_base_meta;
 	stride_meta  <= stride;  stride_v  <= stride_meta;
 	mode_meta    <= mode;    mode_v    <= mode_meta;
 	mon_meta     <= mon_sel; mon_v     <= mon_meta;
+	interlace_meta <= config_r[2]; interlace_v <= interlace_meta;
 end
 
 //----------------------------------------------------------------------------
@@ -356,22 +360,35 @@ end
 // The sync pulse sits H_FP after the active area and lasts H_SYNC (same
 // vertically); the scaler only needs it inside the blank.
 //----------------------------------------------------------------------------
-wire [10:0] H_ACT  = (mon_v == 2'd1) ? 11'd512 : (mon_v == 2'd2) ? 11'd832  : (mon_v == 2'd3) ? 11'd1152 : 11'd640;
-wire [10:0] H_FP   = (mon_v == 2'd1) ? 11'd16  : (mon_v == 2'd2) ? 11'd32   : (mon_v == 2'd3) ? 11'd32   : 11'd16;
-wire [10:0] H_SYNC = (mon_v == 2'd1) ? 11'd48  : (mon_v == 2'd2) ? 11'd64   : (mon_v == 2'd3) ? 11'd96   : 11'd96;
-wire [10:0] H_TOT  = (mon_v == 2'd1) ? 11'd640 : (mon_v == 2'd2) ? 11'd1152 : (mon_v == 2'd3) ? 11'd1296 : 11'd800;
-wire [10:0] V_ACT  = (mon_v == 2'd1) ? 11'd384 : (mon_v == 2'd2) ? 11'd624  : (mon_v == 2'd3) ? 11'd870  : 11'd480;
-wire [10:0] V_FP   = (mon_v == 2'd1) ? 11'd1   : (mon_v == 2'd2) ? 11'd3    : (mon_v == 2'd3) ? 11'd3    : 11'd10;
-wire [10:0] V_SYNC = (mon_v == 2'd1) ? 11'd3   : (mon_v == 2'd2) ? 11'd3    : (mon_v == 2'd3) ? 11'd3    : 11'd2;
-wire [10:0] V_TOT  = (mon_v == 2'd1) ? 11'd407 : (mon_v == 2'd2) ? 11'd784  : (mon_v == 2'd3) ? 11'd906  : 11'd525;
+wire ntsc = mon_v == 3'd4;
+wire [10:0] H_ACT  = (mon_v == 3'd1) ? 11'd512 : (mon_v == 3'd2) ? 11'd832  : (mon_v == 3'd3) ? 11'd1152 : 11'd640;
+wire [10:0] H_FP   = (mon_v == 3'd1) ? 11'd16  : (mon_v == 3'd2) ? 11'd32   : (mon_v == 3'd3) ? 11'd32   : ntsc ? 11'd24  : 11'd16;
+wire [10:0] H_SYNC = (mon_v == 3'd1) ? 11'd48  : (mon_v == 3'd2) ? 11'd64   : ntsc ? 11'd58  : 11'd96;
+wire [10:0] H_TOT  = (mon_v == 3'd1) ? 11'd640 : (mon_v == 3'd2) ? 11'd1152 : (mon_v == 3'd3) ? 11'd1296 : ntsc ? 11'd786 : 11'd800;
+wire [10:0] V_ACT  = (mon_v == 3'd1) ? 11'd384 : (mon_v == 3'd2) ? 11'd624  : (mon_v == 3'd3) ? 11'd870  : 11'd480;
+wire [10:0] V_FP   = (mon_v == 3'd1) ? 11'd1   : (mon_v == 3'd2 || mon_v == 3'd3) ? 11'd3 : 11'd10;
+wire [10:0] V_SYNC = (mon_v >= 3'd1 && mon_v <= 3'd3) ? 11'd3 : 11'd2;
+wire [10:0] V_TOT  = (mon_v == 3'd1) ? 11'd407 : (mon_v == 3'd2) ? 11'd784  : (mon_v == 3'd3) ? 11'd906  : 11'd525;
 
 reg [10:0] hcnt;
 reg [10:0] vcnt;
 
 wire hactive = (hcnt < H_ACT);
-wire vactive = (vcnt < V_ACT);
+// HS remains continuous. The second VS pulse starts half a line later.
+wire half_line = hcnt >= 11'd393;
+wire ntsc_odd_rows = (vcnt >= 11'd243) && (vcnt < 11'd505 || (vcnt == 11'd505 && !half_line));
+wire ntsc_vsync = (vcnt >= 11'd243 && vcnt < 11'd246) ||
+                  (vcnt == 11'd505 && half_line) ||
+                  (vcnt > 11'd505 && vcnt < 11'd508) ||
+                  (vcnt == 11'd508 && !half_line);
+wire vactive = ntsc ? (vcnt < 11'd240 || (vcnt >= 11'd263 && vcnt < 11'd503))
+                     : (vcnt < V_ACT);
+wire last_active_line = ntsc ? (vcnt == 11'd239 || vcnt == 11'd502)
+                              : (vcnt == V_ACT-1);
 assign ce_pixel = 1'b1;
-wire vbl_start_v = (vcnt == V_ACT) && (hcnt == 0);
+wire vbl_start_v = nreset_vid && (ntsc ?
+                   ((vcnt == 11'd240 && hcnt == 11'd393) || (vcnt == 11'd503 && hcnt == 0)) :
+                   (vcnt == V_ACT && hcnt == 0));
 
 // VBL back the other way: toggle in the scanout domain, 2FF into clk, edge
 // detect there. A level would be one clk_vid cycle wide (40 ns) against a
@@ -517,8 +534,15 @@ assign vga_b = !act_q ? 8'd0 : diagnostic_v_en ? diagnostic_rgb[7:0] :
 assign vga_hb = hb_r;
 assign vga_vb = vb_r;
 
-// next line's base offset: (vcnt+1) * stride, tracked incrementally
+// Swatch stride is the distance between lines in one field. The odd
+// field starts one framebuffer row (half the programmed stride) later.
 reg [21:0] line_base_next;
+wire [21:0] field_offset = interlace_v ? {9'd0, stride_v[13:1]} : 22'd0;
+wire first_even_next = (vcnt == V_TOT-1);
+wire first_odd_next = ntsc && (vcnt == 11'd262);
+wire fetch_line_next = first_even_next || first_odd_next || (vactive && !last_active_line);
+wire [21:0] next_offset = first_even_next ? 22'd0 : first_odd_next ? field_offset : line_base_next;
+wire [21:0] next_line_addr = {1'b0, fb_base_v} + next_offset;
 
 // the visible bytes of a line at the current depth (24 bpp: four a pixel)
 wire [12:0] line_bytes_full = (mode_v == 3'd0) ? {5'd0, H_ACT[10:3]} :
@@ -531,7 +555,7 @@ wire [12:0] line_bytes_full = (mode_v == 3'd0) ? {5'd0, H_ACT[10:3]} :
 always @(posedge clk_vid) begin
 	if (!nreset_vid) begin
 		hcnt <= 0; vcnt <= 0;
-		vga_hs <= 1; vga_vs <= 1;
+		vga_hs <= 1; vga_vs <= 1; vga_f1 <= 0;
 		hb_r <= 1; vb_r <= 1;
 		shreg <= 0; shcnt <= 0;
 		fetch_addr <= 0; fetch_word <= 0; fpipe <= 0;
@@ -558,12 +582,8 @@ always @(posedge clk_vid) begin
 		// through separate synchronizers, and at 70 MHz three pixels would be
 		// under two clk_sys cycles between them
 		if (hcnt == 11'd16) begin
-			if (vcnt == V_TOT-1) begin
-				vid_line_addr <= fb_base_v;
-				vid_line_req  <= 1'b1;
-			end
-			else if (vcnt < V_ACT-1) begin
-				vid_line_addr <= fb_base_v + line_base_next[20:0];
+			if (fetch_line_next) begin
+				vid_line_addr <= next_line_addr[20:0];
 				vid_line_req  <= 1'b1;
 			end
 			vid_line_bytes <= (line_bytes_full > 13'd2048) ? 12'd2048 : line_bytes_full[11:0];
@@ -571,7 +591,9 @@ always @(posedge clk_vid) begin
 
 		// outputs registered once, so blanks/syncs stay pixel-aligned
 		vga_hs <= ~((hcnt >= H_ACT+H_FP) && (hcnt < H_ACT+H_FP+H_SYNC));
-		vga_vs <= ~((vcnt >= V_ACT+V_FP) && (vcnt < V_ACT+V_FP+V_SYNC));
+		vga_vs <= ntsc ? !ntsc_vsync : ~((vcnt >= V_ACT+V_FP) && (vcnt < V_ACT+V_FP+V_SYNC));
+		// MiSTer field 1 starts at the top row, which is row 0 in VRAM.
+		vga_f1 <= ntsc && !ntsc_odd_rows;
 		hb_r   <= ~hactive;
 		vb_r   <= ~vactive;
 
@@ -581,17 +603,15 @@ always @(posedge clk_vid) begin
 		if (hcnt == H_TOT-3) begin
 			vid_col_word  <= 10'd0;
 			// prime the next line (or frame) while still in the blank
-			if ((vcnt < V_ACT-1) || (vcnt == V_TOT-1)) begin
+			if (fetch_line_next) begin
 				vid_line_swap <= 1'b1;
-				fetch_addr <= (vcnt == V_TOT-1) ? {1'b0, fb_base_v}
-				            : {1'b0, fb_base_v} + line_base_next;
+				fetch_addr <= next_line_addr;
 				fpipe <= 2'b01;
 				shcnt <= 0;
 			end
 		end
 		else if (hcnt == H_TOT-1) begin
-			if (vcnt == V_TOT-1) line_base_next <= {8'd0, stride_v};
-			else if (vcnt < V_ACT) line_base_next <= line_base_next + {8'd0, stride_v};
+			if (fetch_line_next) line_base_next <= next_offset + {8'd0, stride_v};
 		end
 		else if (hactive && vactive) begin
 			if (shcnt == 0) begin
