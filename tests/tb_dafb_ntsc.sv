@@ -73,7 +73,7 @@ module tb_dafb_ntsc;
         end
         if (check_pixels && !hb && !vb) active_pixels = active_pixels+1;
         if (check_pixels && line_req) begin
-            expected_addr = 21'h1020 + (field1 ? 21'd0 : 21'd1024) + 21'(requests*2048);
+            expected_addr = 21'h1020 + (field1 ? 21'd1024 : 21'd0) + 21'(requests*2048);
             if (line_addr != expected_addr || line_bytes != 640)
                 $fatal(1, "field %b row %0d got %06x expected %06x, bytes=%0d",
                        field1, requests, line_addr, expected_addr, line_bytes);

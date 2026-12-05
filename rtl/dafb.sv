@@ -592,8 +592,11 @@ always @(posedge clk_vid) begin
 		// outputs registered once, so blanks/syncs stay pixel-aligned
 		vga_hs <= ~((hcnt >= H_ACT+H_FP) && (hcnt < H_ACT+H_FP+H_SYNC));
 		vga_vs <= ntsc ? !ntsc_vsync : ~((vcnt >= V_ACT+V_FP) && (vcnt < V_ACT+V_FP+V_SYNC));
-		// MiSTer field 1 starts at the top row, which is row 0 in VRAM.
-		vga_f1 <= ntsc && !ntsc_odd_rows;
+		// ascal weaves the VGA_F1=1 field onto the lower (odd) output lines,
+		// so the flag marks the odd-VRAM-row field, not the row-0 field.  The
+		// analog CRT takes field order from the half-line vsync instead and is
+		// unaffected by this bit.
+		vga_f1 <= ntsc && ntsc_odd_rows;
 		hb_r   <= ~hactive;
 		vb_r   <= ~vactive;
 
