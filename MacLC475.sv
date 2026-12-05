@@ -65,7 +65,10 @@ localparam CONF_STR = {
 	"SC0,HDAVHD,Pri. disk (ID 0);",
 	"SC1,HDAVHD,Disk (ID 1);",
 	"SC4,ISOTO*CUEBINCHD,CD-ROM (ID 3);",
-`ifdef SWIM2
+`ifdef FLOPPY_SE30
+	"S6,DSKIMGIMADC4,Floppy disk;",
+	"O[18],Floppy Write Protect,Off,On;",
+`elsif SWIM2
 	"S6,DSKIMGIMADC4MO*,Floppy disk;",
 	"O[18],Floppy Write Protect,Off,On;",
 `endif
@@ -102,7 +105,9 @@ localparam CONF_STR = {
 	"P5-;",
 	"P5O[17],Swap Alt/Win keys,No,Yes;",
 `ifdef SWIM2
+`ifndef FLOPPY_SE30
 	"D0P5T[16],Retry floppy I/O;",
+`endif
 `endif
 `ifdef MACLC475_DEBUG
 	"P9,Debug;",
@@ -280,7 +285,11 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(VDNUM), .BLKSZ(2)) hps_io
 (
 	.clk_sys(clk_sys),
 	.HPS_BUS(HPS_BUS),
-`ifdef SWIM2
+`ifdef FLOPPY_SE30
+	.EXT_BUS(),
+	.sdram_sz(sdram_sz),
+	.status_menumask({14'd0, settings_pending, 1'b0}),
+`elsif SWIM2
 	.EXT_BUS(floppy_ext_bus),
 	.sdram_sz(sdram_sz),
 	.status_menumask({14'd0, settings_pending, !floppy_fault}),
@@ -608,7 +617,7 @@ wire        vid_line_swap;
 wire [11:0] vid_line_bytes;                // the line's visible bytes (VRAM_SDRAM scanout)
 wire        vram_wq_room;
 wire [11:0] vram_perf_ev;                  // rtl/perf_counters.sv pages 5-6
-wire  [5:0] perf_rd_idx;                   // DDR3 perf snapshot (perf_ddr_*)
+wire  [8:0] perf_rd_idx;                   // DDR3 perf snapshot (perf_ddr_*)
 wire [31:0] perf_rd_data;
 wire [31:2] vram_fast_addr;                // vram_ddr3's fast read-hit port
 wire        vram_fast_take;
@@ -1075,6 +1084,25 @@ wire [31:0] sc_wdata;
 // No reset needed, so it stays out of settings_pending.
 wire floppy_lock = status[18];
 
+`ifdef FLOPPY_SE30
+lc475_floppy floppy (
+	.clk(clk_sys), .pll_locked(pll_locked), .mac_reset_n(!reset),
+	.sel(floppy_sel), .write(floppy_write), .addr(floppy_addr),
+	.wdata(floppy_wdata), .rdata(floppy_rdata),
+	.img_mounted(img_mounted[VD_FLOPPY]), .img_size(img_size),
+	.img_readonly(img_readonly | floppy_lock),
+	.sd_lba(sd_lba[VD_FLOPPY]), .sd_rd(sd_rd[VD_FLOPPY]), .sd_wr(sd_wr[VD_FLOPPY]),
+	.sd_ack(sd_ack[VD_FLOPPY]), .sd_buff_addr(sd_buff_addr[7:0]), .sd_buff_dout(sd_buff_dout),
+	.sd_buff_wr(sd_buff_wr), .sd_buff_din(sd_buff_din[VD_FLOPPY]),
+	.sdram_sz(sdram_sz), .init(~pll_locked),
+	.cpu_req(sdr_cpu_req), .cpu_we(mem_write), .cpu_addr(sdr_cpu_addr),
+	.cpu_be(mem_be), .cpu_wdata(mem_wdata), .cpu_ack(sdr_ack), .cpu_rdata(sdr_rdata),
+	.beat_req(sdr_beat_req), .beat_we(sdr_beat_we), .beat_addr(sdr_beat_addr),
+	.beat_be(sdr_beat_be), .beat_wdata(sdr_beat_wdata), .beat_ack(sdr_beat_ack),
+	.beat_rdata(sdr_beat_rdata), .beat_busy(sdr_busy), .beat_line_pending(sdr_line_pending)
+);
+assign floppy_fault = 1'b0;
+`else
 // Guest reset drains media ownership; only PLL loss aborts the storage path.
 swim2_platform #(.CLK_HZ(SYS_CLK_HZ)) floppy (
 	.clk(clk_sys), .nreset(pll_locked), .guest_reset(reset), .init(~pll_locked),
@@ -1095,6 +1123,7 @@ swim2_platform #(.CLK_HZ(SYS_CLK_HZ)) floppy (
 	, .trace_tx(floppy_trace_tx)
 `endif
 );
+`endif
 `else
 assign sdr_beat_req = sdr_cpu_req;
 assign sdr_beat_we = mem_write;
@@ -1515,6 +1544,11 @@ assign     eth_mem_rvalid = ddr_wait_eth && DDRAM_DOUT_READY;
 //                after the trap capture, read by perflog.py as c42-c49
 //   words 31-33  counters 58-63, VRAM read waits in vram_ddr3, read by
 //                perflog.py as c50-c55 (0 in VRAM_SDRAM builds)
+//   words 34-161 the exception recorder (perf_counters.sv): 64 rows of
+//                {PC, fault address} {vector/format/SR, time}, the first 48
+//                exceptions since the CPU's reset and a ring of later ones
+//   word 162     {recorder rows/ring/$A5, exceptions since reset}
+// Every read waits a clock for perf_rd_data (the recorder's block RAM).
 // A reader that finds the two seq fields equal has a whole snapshot.  The
 // counters are read one per clock while the copy runs, so a snapshot spans a
 // few microseconds; nothing is cleared or frozen.  Writes go after every
@@ -1529,9 +1563,9 @@ localparam PERF_DDR = 0;
 reg [17:0] perf_ddr_tick = 18'd0;
 reg [31:0] perf_ddr_seq = 32'd0;
 reg        perf_ddr_busy = 1'b0;
-reg  [5:0] perf_ddr_word = 6'd0;           // 0-33
-reg  [1:0] perf_ddr_phase = 2'd0;
-reg  [5:0] perf_ddr_idx = 6'd0;
+reg  [7:0] perf_ddr_word = 8'd0;           // 0-162
+reg  [2:0] perf_ddr_phase = 3'd0;
+reg  [8:0] perf_ddr_idx = 9'd0;
 reg [31:0] perf_ddr_lo = 32'd0;
 reg        perf_ddr_req = 1'b0;
 reg [63:0] perf_ddr_data = 64'd0;
@@ -1542,42 +1576,48 @@ always @(posedge clk_sys) begin
 	perf_ddr_tick <= perf_ddr_tick + 1'b1;
 	if (perf_ddr_accept) begin
 		perf_ddr_req <= 1'b0;
-		if (perf_ddr_word == 6'd33) perf_ddr_busy <= 1'b0;
+		if (perf_ddr_word == 8'd162) perf_ddr_busy <= 1'b0;
 		else perf_ddr_word <= perf_ddr_word + 1'b1;
 	end
 	else if (!perf_ddr_busy) begin
 		if (PERF_DDR && perf_ddr_tick == 18'd0) begin
 			perf_ddr_busy  <= 1'b1;
 			perf_ddr_seq   <= perf_ddr_seq + 1'b1;
-			perf_ddr_word  <= 6'd0;
-			perf_ddr_phase <= 2'd0;
+			perf_ddr_word  <= 8'd0;
+			perf_ddr_phase <= 3'd0;
 		end
 	end
 	else if (!perf_ddr_req) begin
+		// (a clock between setting perf_rd_idx and taking perf_rd_data: the
+		// exception recorder's rows come from a block RAM)
 		case (perf_ddr_phase)
-		2'd0:
-			if (perf_ddr_word == 6'd0) begin
+		3'd0:
+			if (perf_ddr_word == 8'd0) begin
 				perf_ddr_data <= {perf_ddr_seq, PERF_MAGIC};
 				perf_ddr_req  <= 1'b1;
 			end
-			else if (perf_ddr_word == 6'd22) begin
+			else if (perf_ddr_word == 8'd22) begin
 				perf_ddr_data <= {perf_ddr_seq, ~PERF_MAGIC};
 				perf_ddr_req  <= 1'b1;
 			end
 			else begin
-				perf_ddr_idx   <= (perf_ddr_word > 6'd22) ? {perf_ddr_word[4:0] - 5'd2, 1'b0}
-				                                           : {perf_ddr_word[4:0] - 5'd1, 1'b0};
-				perf_ddr_phase <= 2'd1;
+				perf_ddr_idx   <= (perf_ddr_word >= 8'd162) ? 9'd320 :
+				                  (perf_ddr_word >= 8'd34)  ? {perf_ddr_word, 1'b0} - 9'd4 :
+				                  (perf_ddr_word > 8'd22)   ? {perf_ddr_word, 1'b0} - 9'd4 :
+				                                              {perf_ddr_word, 1'b0} - 9'd2;
+				perf_ddr_phase <= 3'd1;
 			end
-		2'd1: begin
+		3'd1: perf_ddr_phase <= 3'd2;
+		3'd2: begin
 			perf_ddr_lo    <= perf_rd_data;
 			perf_ddr_idx   <= perf_ddr_idx + 1'b1;
-			perf_ddr_phase <= 2'd2;
+			perf_ddr_phase <= 3'd3;
 		end
+		3'd3: perf_ddr_phase <= 3'd4;
 		default: begin
 			perf_ddr_data  <= {perf_rd_data, perf_ddr_lo};
 			perf_ddr_req   <= 1'b1;
-			perf_ddr_phase <= 2'd0;
+			perf_ddr_phase <= 3'd0;
 		end
 		endcase
 	end
@@ -1762,7 +1802,7 @@ always @(posedge clk_sys) begin
 			ddr_wait_eth   <= !eth_mem_we;
 			eth_mem_accept <= 1;
 		end
-		// the perf snapshot, behind everything: 34 single beats per 10.5 ms
+		// the perf snapshot, behind everything: 163 single beats per 10.5 ms
 		else if (perf_ddr_req && !perf_ddr_accept) begin
 			ddram_addr      <= DDR_PERF_BASE | {23'd0, perf_ddr_word};
 			ddram_din       <= perf_ddr_data;

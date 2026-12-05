@@ -75,13 +75,15 @@ module perf_counters (
 	input             m_req, m_ack,
 	input      [11:0] vram_ev,         // vram_ddr3 event strobes, pages 5-6
 	input     [255:0] trap,            // ap68040 dbg_trap: read as 42-49
+	input      [92:0] xev,             // ap68040 dbg_xev: the exception recorder
+	input             xev_clr,         // the CPU's reset: start recording afresh
 
 	output     [63:0] row1,
 	output     [31:0] row2,
 	output     [63:0] row3,
 	output     [63:0] row4,
 
-	input       [5:0] rd_idx,
+	input       [8:0] rd_idx,
 	output     [31:0] rd_data
 );
 
@@ -163,7 +165,7 @@ generate for (g = 0; g < 6; g = g + 1) begin : g_cv
 		if (clear) cv[g] <= 32'd0;
 		else if (!freeze && vw[g]) cv[g] <= cv[g] + 32'd1;
 end endgenerate
-wire [5:0] cv_k = rd_idx - 6'd58;
+wire [5:0] cv_k = rd_idx[5:0] - 6'd58;
 
 always @(posedge clk)
 	if (clear) ovf <= 1'b0;
@@ -177,10 +179,57 @@ assign row2 = {12'hC00, 1'b0, pg, 3'd0, freeze, 3'd0, ovf, 8'h00};
 assign row3 = {cnt[base + 6'd2], cnt[base + 6'd3]};
 assign row4 = {cnt[base + 6'd4], cnt[base + 6'd5]};
 
+// The exception recorder (2026-11-30, the FixFindFile crash): every
+// exception the CPU takes other than A-line, TRAP #n, interrupts and trace
+// (ap68040_backend dbg_xev), in a 64-row block RAM.  Rows 0-47 keep the
+// first 48 since the CPU's reset, so the one that starts a cascade survives
+// it (the ROM's own bus errors while it sizes memory and probes slots come
+// first, seconds earlier); rows 48-63 are a ring of every later one.  A row:
+// {time, vector/format/SR, fault address, PC} -- read as 64 + 4*row + k for
+// k = 0 PC, 1 the fault address (the PC when the exception has none), 2
+// {vector, format, 4'h0, the SR before}, 3 the time since reset in units of
+// 256 clocks (10.24 us at 25 MHz).  320 is the number taken since reset,
+// 321 {rows of the first 48 used, 8'h0, the ring's next row (48-63), 8'hA5}.
+// The block RAM answers a clock after rd_idx: the DDR3 snapshot waits a clock
+// for every read (MacLC475.sv).
+reg  [31:0] xr_time = 32'd0;
+reg   [7:0] xr_pre  = 8'd0;
+reg  [31:0] xr_n    = 32'd0;
+reg   [5:0] xr_first = 6'd0;          // rows used of 0-47
+reg   [3:0] xr_ring  = 4'd0;          // next of 48-63
+(* ramstyle = "M10K, no_rw_check" *) reg [127:0] xr_mem [0:63];
+wire        xr_we  = xev[92];
+wire  [5:0] xr_row = (xr_first < 6'd48) ? xr_first : {2'b11, xr_ring};
+always @(posedge clk) begin
+	{xr_time, xr_pre} <= xev_clr ? 40'd0 : {xr_time, xr_pre} + 40'd1;
+	if (xev_clr) begin
+		xr_n <= 32'd0; xr_first <= 6'd0; xr_ring <= 4'd0;
+	end
+	else if (xr_we) begin
+		if (xr_n != 32'hFFFFFFFF) xr_n <= xr_n + 32'd1;
+		if (xr_first < 6'd48) xr_first <= xr_first + 6'd1;
+		else xr_ring <= xr_ring + 4'd1;
+	end
+end
+always @(posedge clk)
+	if (xr_we && !xev_clr)
+		xr_mem[xr_row] <= {xr_time, xev[91:84], xev[83:80], 4'h0, xev[79:64], xev[31:0], xev[63:32]};
+reg [127:0] xr_q = 128'd0;
+reg   [1:0] xr_k = 2'd0;
+wire  [8:0] xr_i = rd_idx - 9'd64;
+always @(posedge clk) begin
+	xr_q <= xr_mem[xr_i[7:2]];
+	xr_k <= xr_i[1:0];
+end
+wire [31:0] xr_word = xr_q[32 * xr_k +: 32];
+
 // 42-49 are not counters: the CPU's last F-line / illegal trap capture
-wire [5:0] trap_k = rd_idx - 6'd42;
-assign rd_data = (rd_idx < N)      ? cnt[rd_idx] :
-                 (rd_idx < 6'd50)  ? trap[trap_k[2:0] * 32 +: 32] :
-                 (rd_idx < 6'd58)  ? cx[rd_idx[2:0] - 3'd2] : cv[cv_k[2:0]];
+wire [5:0] trap_k = rd_idx[5:0] - 6'd42;
+assign rd_data = (rd_idx == 9'd320) ? xr_n :
+                 (rd_idx == 9'd321) ? {2'b00, xr_first, 8'h00, 4'b0011, xr_ring, 8'hA5} :
+                 (rd_idx >= 9'd64)  ? xr_word :
+                 (rd_idx < N)       ? cnt[rd_idx[5:0]] :
+                 (rd_idx < 9'd50)   ? trap[trap_k[2:0] * 32 +: 32] :
+                 (rd_idx < 9'd58)   ? cx[rd_idx[2:0] - 3'd2] : cv[cv_k[2:0]];
 
 endmodule

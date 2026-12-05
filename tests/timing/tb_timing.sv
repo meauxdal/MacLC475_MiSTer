@@ -38,7 +38,7 @@ cpu040 #(.AP040_HAS_FPU(0)) dut (
     .debug_status(), .debug_status2(), .debug_test_status(),
     .debug_instruction_pc(),
     .perf_clear(1'b0), .perf_freeze(1'b0), .perf_page(3'd0), .perf_vram_ev(12'd0),
-    .perf_rows(), .perf_rd_idx(6'd0), .perf_rd_data()
+    .perf_rows(), .perf_rd_idx(9'd0), .perf_rd_data()
 );
 
 wire line_more;
@@ -146,6 +146,17 @@ end
 integer fd, u, um, k, base, base1;
 reg [8*80-1:0] name;
 task report;
+    // +XDUMP=1: the exception recorder (perf_counters) as it stands
+    if ($test$plusargs("XDUMP")) begin
+        $display("XREC count %0d first %0d ring %0d", tb_timing.dut.perf.xr_n,
+                 tb_timing.dut.perf.xr_first, tb_timing.dut.perf.xr_ring);
+        for (int r = 0; r < 64; r++)
+            if (r < tb_timing.dut.perf.xr_first || (r >= 48 && tb_timing.dut.perf.xr_n > 48))
+                $display("XREC row %0d pc %08h addr %08h vec %0d fmt %h sr %04h t %0d", r,
+                         tb_timing.dut.perf.xr_mem[r][31:0], tb_timing.dut.perf.xr_mem[r][63:32],
+                         tb_timing.dut.perf.xr_mem[r][95:88], tb_timing.dut.perf.xr_mem[r][87:84],
+                         tb_timing.dut.perf.xr_mem[r][79:64], tb_timing.dut.perf.xr_mem[r][127:96]);
+    end
     begin
         fd = $fopen("tests.txt", "r");
         k = 0; base = 0;
