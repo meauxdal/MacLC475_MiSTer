@@ -1,0 +1,23 @@
+# Upstream: SingleStepTests
+
+Vendored from Dani's `SingleStepTests/` in github.com/alanswx/MacQuadra800_MiSTer, branch `dual-memory-ddr3-lean`, commit `b370a05` (2026-11-05). Everything under this folder came from there unless it is listed under "Local changes" below. Left out: `prebuilt/` (built disk images) and `preboot/iotest/fixtures/iotest.hda.gz` (16 MB fixture); both can be rebuilt or fetched from upstream.
+
+Purpose here: the real LC 475 test kit described in `docs/REAL_HW_TEST_KIT.md`. Upstream targets a Quadra 800 (full 68040 with FPU, Quadra 800 chipset); the LC 475 work adds timing, 68LC040 FPU trap recording and an LC 475 hardware suite.
+
+## Toolchain (WSL Ubuntu)
+
+- Retro68, m68k only (`build-toolchain.bash --no-ppc --no-carbon`), installed to `~/repos/Retro68-build/toolchain/bin/`. That is the default `RETRO68` in `preboot/common/make/common.mk`, so no env var is needed.
+- rb-cli from the rusty-backup repo, lean Linux build: `cargo build --release --locked --bin rb-cli --no-default-features --features pure-zstd,remote,crypto,yaml`. The `.hda` build scripts default to a path that doesn't exist; pass `RB=$HOME/.local/bin/rb-cli` (full path, since `wsl bash -lc` doesn't reliably have `~/.local/bin` on PATH).
+- Template disk the `.hda` scripts start from (APM + Apple_HFS at partition 1), made with rb-cli:
+
+```
+rb-cli new volume hfs hfs.img --size 39M --name SSTest -q
+rb-cli new hd apm testdisk.hda --size 40M --partition rest:Apple_HFS:SSTest --fill 1=hfs.img --align 32K -q
+rb-cli mac-scsi-bless -q testdisk.hda
+```
+
+Build the all-in-one disk: in `preboot/supervisor_bench`, `RB=$HOME/.local/bin/rb-cli ./build_allinone_hda.sh <template.hda> <out.hda>`; check the boot checksum with `python3 ../../gen/boot_cksum.py <out.hda>`.
+
+## Local changes
+
+None yet.
