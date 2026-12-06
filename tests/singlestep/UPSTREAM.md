@@ -20,4 +20,4 @@ Build the all-in-one disk: in `preboot/supervisor_bench`, `RB=$HOME/.local/bin/r
 
 ## Local changes
 
-None yet.
+- `preboot/supervisor_bench/payload_entry_cpu.s`: the final "DONE" moved from pixel row 56 to row 92. At 56 it overprinted the "Power off and extract /Results.jsonl" line (row 52) on every suite's last screen; 92 also clears the F-line shim report rows (64, 76).

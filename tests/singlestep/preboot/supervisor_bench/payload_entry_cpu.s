@@ -80,8 +80,10 @@ _payload_start:
 
     jsr     bench_main
 
-    | --- Paint "DONE" at row 56, char column 4 ---
-    move.w  #56, %d0
+    | --- Paint "DONE" at row 92, char column 4 ---
+    | Below every C summary line ("Power off..." at row 52, the F-line
+    | shim report at rows 64 and 76), so it no longer overprints them.
+    move.w  #92, %d0
     moveq   #4, %d1
     bsr.w   at_rc
     lea     done_str, %a1
