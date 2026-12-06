@@ -254,13 +254,30 @@ recovery_stub_v\n:
     | MMU builds: translation may still be on (live-row faults) and the
     | post-fault MMU state is untrusted -- kill TC before ANY data access.
     | D0 is dead here: crashed rows never reach the register dump.
+    | Exception: the frame copy runs first, while SP is still the
+    | translated address the CPU just pushed the frame through (a live
+    | row's stack is a virtual page; after TC=0 the same SP names a
+    | different physical page). g_exc_frame is payload bss, inside the
+    | payload's identity mapping, so the copy is safe with TC still on.
     .ifdef MMU_RECOVERY
+    bsr.w   save_exc_frame
     moveq   #0, %d0
     .short  0x4E7B, 0x0003
     .endif
     move.l  #\n, g_last_vector
     bra     recovery_core
     .endm
+
+| save_exc_frame: copy the 64 bytes above the caller's return address
+| (= the exception frame, when called first thing from a stub) into
+| g_exc_frame. Clobbers D0, A0, A1, which are dead in every stub.
+save_exc_frame:
+    lea     4(%sp), %a1
+    lea     g_exc_frame, %a0
+    moveq   #15, %d0
+1:  move.l  (%a1)+, (%a0)+
+    dbra    %d0, 1b
+    rts
 
     RSTUB 2
     RSTUB 3
@@ -334,11 +351,14 @@ recovery_core:
     | format, $7 access error (60 bytes) included; the bytes past a
     | shorter frame are the bench's own stack, always readable. D0, A0
     | and A1 are dead here (reloaded below / never read by the bench).
+    | MMU builds already copied it in the stub, before TC went off.
+    .ifndef MMU_RECOVERY
     move.l  %sp, %a1
     lea     g_exc_frame, %a0
     moveq   #15, %d0
 1:  move.l  (%a1)+, (%a0)+
     dbra    %d0, 1b
+    .endif
     move.l  g_resume_sp, %sp
     move.w  #0x2700, %sr
     move.l  g_last_vector, %d0
