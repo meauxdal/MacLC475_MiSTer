@@ -80,10 +80,17 @@ The CPU type is detected at run time and recorded in the results, so one kit ser
 
 ## Third-party tools
 
+Licensing is not a concern: abandonware on a private image for a single tester. Include all of these rather than picking one:
+
 - **Snooper 2.0**: benchmarks plus hardware tests. Also run on the core: any hardware test failing there is a free bug report.
-- **Mac diagnostics** (MacTest Pro, TechTool or Apple's own): system information plus hardware tests; same use on the core.
+- **MacTest Pro**: hardware tests and system information; same use on the core.
 - **TattleTech**: full configuration report.
-- **Speedometer 3, Norton System Info, MacBench**: fixed procedure from the standard test config (graphics comparison at 512x384), several runs each.
+- **Apple System Profiler**: a second configuration report, in Apple's own terms.
+- **Newer Technology Gauge Series** (Gauge Pro and friends): measured CPU clock, cache and FPU detection, bus speed.
+- **TechTool** (free MicroMat version): RAM test and a saved PRAM dump.
+- **SCSIProbe**: SCSI bus listing (IDs, device types, driver), for comparing against the core's SCSI emulation.
+- **MacsBug** installed, so any crash stops in the debugger and the tester can photograph the registers and stack instead of just a bomb box.
+- **Benchmarks**: Speedometer (3.23 and 4.x), Norton System Info (more than one version), MacBench. Fixed procedure from the standard test config (graphics comparison at 512x384), several runs each.
 
 ## NetBSD and A/UX
 
@@ -99,8 +106,25 @@ The CPU type is detected at run time and recorded in the results, so one kit ser
 5. Write the one-page procedure; send the kit.
 6. Diff returned results against the core; file each difference as a core issue or a recorded unit-to-unit difference.
 
-## Open decisions
+## Core results so far
 
-- Which diagnostics program, and whether its licence lets us put it on the image or the tester supplies their own copy.
-- What storage the tester has (decides raw images versus `.sit` and floppy images).
-- Whether any of their units has a full 68040 upgrade.
+The core has already run the full Mac OS CpuBench integer corpus (`Results.jsonl`, 717 rows). Against the IIvi golden file: 661/715 match, 18 expected traps match. Most of the rest is harness noise, not CPU bugs, because the Mac OS app's scratch area sits at a heap address rather than MAME's `$1800`:
+
+- PEA, EXG with address registers, `MOVE.L A6,D0`, MOVEM with address registers: the stored value is the scratch address itself, so it differs on every machine.
+- Absolute-address and memory-indirect reads (`$1820`, `([bd,A6]...)`): under Mac OS these read low memory, not the planted test data.
+- MOVEC CACR/VBR/SFC/DFC: these read live Mac OS state. The core's CACR `$80008000` (both 68040 caches on) is correct for an LC 475.
+
+Rows that only a real LC 475 can settle (undefined flags, where the 68040 may differ from the 68020/030 and from MAME):
+
+- ABCD, SBCD, NBCD: N and V bits (core `$11`, MAME and real Mac II `$19`/`$1B`).
+- CHK.L in bounds: Z (core sets it).
+- CHK2/CMP2: N bit.
+- DIVS/DIVU overflow: N and Z.
+- `BSR.W / RTD #4` traps with a bus error on the core and `EXG A0,A7` traps with vector 4; both also misbehave on the real Mac II, so they may be harness problems, but the LC 475 result tells us which.
+
+Before the kit goes out: make the harness address-independent (store results relative to the scratch base, plant test data in the app's own buffer instead of low memory), then rerun on the current core build with the exact kit image so both sides use the same app binary.
+
+## Still unknown
+
+- What storage the tester has (raw images versus `.sit` and floppy images). We'll find out when the kit is ready.
+- Whether any unit has a full 68040. Expect at least one stock 68LC040; the FPU tests detect the CPU and adapt either way.
