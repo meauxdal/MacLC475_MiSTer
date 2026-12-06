@@ -49,6 +49,9 @@ def build(mode):
             bsetup = not name.startswith("sort")
             entry = st["pc"]
             emit(0x4CF9, 0x7FFF, *ab(HW_SLOT_REGS))     # MOVEM.L slot,D0-D7/A0-A6
+            # 16 bytes of scratch below the return address: the Function
+            # call case stores to (A7), as Norton's loop does to its local.
+            emit(0x4FEF, 0xFFF0)                        # LEA -16(A7),A7
             emit(0x247C, *ab(0x380))                    # MOVEA.L #$380,A2
             emit(0x2A79, *ab(HW_SLOT_A5))               # MOVEA.L slot,A5
             for half in (0, 1):
@@ -60,6 +63,7 @@ def build(mode):
                 emit(0x51CD, (again - (st["pc"] + 2)) & 0xFFFF)   # DBRA D5,again
                 marker(4*i + 2*half + 1)
             emit(0x48F9, 0x7FFF, *ab(HW_SLOT_REGS))     # MOVEM.L D0-D7/A0-A6,slot
+            emit(0x4FEF, 0x0010)                        # LEA 16(A7),A7
             emit(0x4E75)                                # RTS
             tests.append((name, units, um, entry, int(bsetup)))
             return

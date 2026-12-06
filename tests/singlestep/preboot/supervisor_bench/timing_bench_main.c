@@ -59,6 +59,8 @@ static u16 r_cal_a[TIMING_N_TESTS], r_cal_b[TIMING_N_TESTS];
 static u16 r_a[TIMING_N_TESTS], r_b[TIMING_N_TESTS];
 static u16 r_k[TIMING_N_TESTS];
 static u8  r_vcal[TIMING_N_TESTS], r_vec[TIMING_N_TESTS];
+static u16 r_frame[TIMING_N_TESTS][8];  /* first 8 words of a trap's frame */
+static u32 g_itt0_os;
 
 /* Low-memory globals: the address goes through an empty asm so GCC does
  * not treat a fixed small address as a zero-length object. */
@@ -73,6 +75,9 @@ static JsonlWriter g_jw;
     "\n move.l %%d0,%0" : "=g"(v_) : : "d0"); v_; })
 static void wr_dtt0(u32 v) {
     asm volatile ("move.l %0,%%d0\n .short 0x4E7B,0x0006" : : "g"(v) : "d0", "memory");
+}
+static void wr_itt0(u32 v) {
+    asm volatile ("move.l %0,%%d0\n .short 0x4E7B,0x0004" : : "g"(v) : "d0", "memory");
 }
 static void wr_vbr(u32 v) {
     asm volatile ("move.l %0,%%d0\n .short 0x4E7B,0x0801" : : "g"(v) : "d0", "memory");
@@ -151,11 +156,20 @@ static void run_pass(int s, u32 dtt0, u32 dtt0_os, int cal) {
 
         asm volatile ("move.w #0x2700, %%sr" : : : "memory");
         wr_dtt0(dtt0);
+        /* Fetches through a transparent window too, for either privilege:
+         * the RTE-to-user case runs user code, which the OS page tables
+         * may not allow. */
+        wr_itt0(0x0000C000UL);
         wr_vbr(TIMING_BASE);
         vec = (u32)invoke_test_with_recovery(TB(tt->entry));
         asm volatile ("move.w #0x2700, %%sr" : : : "memory");
         use_recovery_vbr();
+        wr_itt0(g_itt0_os);
         wr_dtt0(dtt0_os);
+        if (vec && !r_frame[t][0] && !r_frame[t][3]) {
+            int j;
+            for (j = 0; j < 8; j++) r_frame[t][j] = g_exc_frame[j];
+        }
 
         if (cal) {
             r_vcal[t]  = (u8)vec;
@@ -204,6 +218,15 @@ static void write_rows(JsonlWriter *w, int s, const char *mode) {
         jw_puts(w, ",\"ticks\":["); jw_putul(w, r_a[t]); jw_putc(w, ',');
         jw_putul(w, r_b[t]); jw_putc(w, ']');
         kv(w, "vec", r_vec[t]);
+        if (r_vec[t] || r_vcal[t]) {
+            int j;
+            jw_puts(w, ",\"frame\":[");
+            for (j = 0; j < 8; j++) {
+                if (j) jw_putc(w, ',');
+                jw_putul(w, r_frame[t][j]);
+            }
+            jw_putc(w, ']');
+        }
         jw_puts(w, "}\n");
     }
 }
@@ -241,7 +264,7 @@ void bench_main(void) {
     heapend = lm32(0x0114);             /* HeapEnd */
     asm volatile ("move.l %%sp,%0" : "=g"(sp));
     cacr = MOVEC_RD(0x0002);  tc = MOVEC_RD(0x0003);
-    itt0 = MOVEC_RD(0x0004);  itt1 = MOVEC_RD(0x0005);
+    itt0 = g_itt0_os = MOVEC_RD(0x0004);  itt1 = MOVEC_RD(0x0005);
     dtt0_os = MOVEC_RD(0x0006);  dtt1 = MOVEC_RD(0x0007);
     /* A 16-aligned stretch of VRAM below the text this bench paints. */
     vram = (scr + (u32)row * 300UL + 15UL) & ~15UL;
