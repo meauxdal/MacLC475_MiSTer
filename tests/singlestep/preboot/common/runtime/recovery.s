@@ -37,6 +37,8 @@ g_vbr_ready:    .word 0     | nonzero once vbr_table is populated
     .align 4
     .global vbr_table
 vbr_table:      .space 1024     | 256 vectors * 4 bytes
+    .global g_exc_frame     | exc_frame.h: last exception frame, 64 bytes
+g_exc_frame:    .space 64
 orig_vec_32_63: .space 128      | OS originals of vectors 32..63
 
     .text
@@ -327,6 +329,16 @@ recovery_core:
     moveq   #0, %d0
     .short  0x4E7B, 0x0003       | MOVEC D0,TC  (TC.E=0 -> translation off)
     .endif
+    | Save the frame the CPU just pushed (SP still points at it: the
+    | stubs push nothing) before unwinding. 64 bytes covers every 68040
+    | format, $7 access error (60 bytes) included; the bytes past a
+    | shorter frame are the bench's own stack, always readable. D0, A0
+    | and A1 are dead here (reloaded below / never read by the bench).
+    move.l  %sp, %a1
+    lea     g_exc_frame, %a0
+    moveq   #15, %d0
+1:  move.l  (%a1)+, (%a0)+
+    dbra    %d0, 1b
     move.l  g_resume_sp, %sp
     move.w  #0x2700, %sr
     move.l  g_last_vector, %d0

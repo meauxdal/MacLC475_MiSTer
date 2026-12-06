@@ -34,6 +34,7 @@
 #include "eject.h"
 #include "freestanding.h"
 #include "jsonl_writer.h"
+#include "exc_frame.h"
 /* Corpus header is overridable at build time so the same runner drives
  * either the full integration corpus (default) or a focused sub-corpus
  * such as the FSAVE/FRESTORE set — both emit identical CpuFpuTestSpec /
@@ -202,10 +203,14 @@ void bench_main(void) {
     char buf[16];
     int idx;
     u32 n_run = 0, n_pass = 0, n_fail = 0, n_trap = 0;
+    int has_fpu;
     JsonlWriter *w = &g_jw;
 
     install_vbr();
     if (&install_fline_shim) install_fline_shim();
+    /* 68LC040: every program traps at its first FPU instruction; the
+     * row's frame then shows the vector-11 frame for that opcode form. */
+    has_fpu = detect_fpu(prog_buffer, flush_icache);
 
     g_jw_ctx.refnum      = g_handoff_refnum;
     g_jw_ctx.drive       = g_handoff_drive;
@@ -256,6 +261,8 @@ void bench_main(void) {
         jw_puts(w, ",\"actual\":");    write_long(w, actual);
         jw_puts(w, ",\"vec\":");       jw_putul(w, crashed_vec);
         jw_puts(w, ",\"pass\":");      jw_putul(w, (u32)pass);
+        jw_puts(w, ",\"fpu\":");       jw_putul(w, (u32)has_fpu);
+        if (crashed_vec) write_exc_frame(w);
         jw_puts(w, "}\n");
     }
 

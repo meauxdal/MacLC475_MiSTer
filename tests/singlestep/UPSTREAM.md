@@ -21,3 +21,5 @@ Build the all-in-one disk: in `preboot/supervisor_bench`, `RB=$HOME/.local/bin/r
 ## Local changes
 
 - `preboot/supervisor_bench/payload_entry_cpu.s`: the final "DONE" moved from pixel row 56 to row 92. At 56 it overprinted the "Power off and extract /Results.jsonl" line (row 52) on every suite's last screen; 92 also clears the F-line shim report rows (64, 76).
+- Exception frames: `recovery.s` saves the 64 bytes at the trap's stack pointer into `g_exc_frame`; `common/runtime/exc_frame.h` writes them as `"frame":[...]` (16-bit words, length from the frame's format code) on every trapped row of the cpu, fpu, cpu_fpu (integration, saverestore) and mmu benches.
+- 68LC040 mode: `exc_frame.h` `detect_fpu()` runs FNOP once at start; fpu and cpu_fpu rows carry `"fpu":0/1`. With no FPU, `fpu_bench_main.c` leaves out the FP half of the state dumps and the preloads (all 270 are `FMOVE #imm,FPn` only), so the instruction under test is the first F-line op and its own vector and frame are recorded. Extra fields only; row order and existing fields are unchanged, so `gen/score_vs_oracle.py` still lines rows up.

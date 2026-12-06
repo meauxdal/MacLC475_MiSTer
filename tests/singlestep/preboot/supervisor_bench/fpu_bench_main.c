@@ -27,6 +27,7 @@
 #include "eject.h"
 #include "freestanding.h"
 #include "jsonl_writer.h"
+#include "exc_frame.h"
 #include "../../gen/fpu_tests.h"
 
 /* Provided by payload_entry_cpu.s — handoff slot at $00041000 */
@@ -58,6 +59,13 @@ typedef struct {
 static FpuSnapshot init_snap;
 static FpuSnapshot final_snap;
 static u8 prog_buffer[1024];
+
+/* 1 = FNOP executed (68040 FPU present), 0 = it trapped (68LC040). With
+ * no FPU the FP half of each state dump and the preload (all FMOVE
+ * #imm,FPn, checked against gen/fpu_tests.h) are left out, so the first
+ * F-line instruction to execute is the one under test and the row
+ * records its own vector and exception frame. */
+static int g_has_fpu = 1;
 
 /* ---- Machine-code emitters (mirror macos_bench/fpu_bench.c) ---- */
 static u8 *put_w(u8 *p, u16 v) { *p++=(u8)(v>>8); *p++=(u8)v; return p; }
@@ -103,6 +111,11 @@ static u8 *emit_state_dump(u8 *p, FpuSnapshot *snap) {
     u32 base = (u32) snap;
     int i;
     for (i = 0; i < 8; i++) p = emit_move_l_an_to_abs(p, i, base + 0x80 + i * 4);
+    if (!g_has_fpu) {
+        /* No FPU: integer registers only (FP fields stay zeroed). */
+        for (i = 0; i < 8; i++) p = emit_move_l_dn_to_abs(p, i, base + 0x60 + i * 4);
+        return p;
+    }
     p = emit_movea_l_imm_to_an(p, 0, base);
     for (i = 0; i < 8; i++) p = emit_fmove_x_to_an_postinc(p, i, 0);
     for (i = 0; i < 8; i++) p = emit_move_l_dn_to_abs(p, i, base + 0x60 + i * 4);
@@ -117,7 +130,7 @@ static u8 *build_program(const FpuTestSpec *t) {
     u8 *p = entry;
 
     p = emit_register_reset(p);
-    if (t->preload_len) { f_memcpy(p, t->preload, t->preload_len); p += t->preload_len; }
+    if (t->preload_len && g_has_fpu) { f_memcpy(p, t->preload, t->preload_len); p += t->preload_len; }
     p = emit_state_dump(p, &init_snap);
     f_memcpy(p, t->test, t->test_len);
     p += t->test_len;
@@ -223,6 +236,7 @@ void bench_main(void) {
 
     install_vbr();
     if (&install_fline_shim) install_fline_shim();
+    g_has_fpu = detect_fpu(prog_buffer, flush_icache);
 
     g_jw_ctx.refnum      = g_handoff_refnum;
     g_jw_ctx.drive       = g_handoff_drive;
@@ -231,7 +245,8 @@ void bench_main(void) {
     jw_init(w, &g_jw_ctx);
 
     wipe_screen();
-    paint_string(4, 4, "SUPERVISOR FPU BENCH - full corpus", 40);
+    paint_string(4, 4, g_has_fpu ? "SUPERVISOR FPU BENCH - full corpus"
+                                 : "SUPERVISOR FPU BENCH - no FPU (LC040)", 40);
     paint_string(16, 4, "Test ", 5);
     paint_string(16, 14, ": ", 2);
 
@@ -266,6 +281,8 @@ void bench_main(void) {
         jw_putc(w, '{');
         jw_puts(w, "\"name\":"); write_name(w, t->name);
         jw_puts(w, ",\"vec\":"); jw_putul(w, crashed_vec);
+        jw_puts(w, ",\"fpu\":"); jw_putul(w, (u32)g_has_fpu);
+        if (crashed_vec) write_exc_frame(w);
         jw_puts(w, crashed_vec ? ",\"trap_state\":" : ",\"final\":");
         write_snap(w, display_snap);
         jw_puts(w, "}\n");

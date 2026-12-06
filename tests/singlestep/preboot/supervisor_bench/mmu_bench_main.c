@@ -39,6 +39,7 @@
 #include "eject.h"
 #include "freestanding.h"
 #include "jsonl_writer.h"
+#include "exc_frame.h"
 #include "../../gen/mmu_tests.h"
 
 /* payload_entry handoff + results window (same contract as the CPU bench). */
@@ -409,6 +410,7 @@ void bench_main(void) {
             jw_putc(w,'{');
             jw_puts(w,"\"name\":"); write_name(w,t->name);
             jw_puts(w,",\"vec\":"); jw_putul(w,vec);
+            if (vec) write_exc_frame(w);   /* 68040 access-error frame etc. */
             jw_puts(w, vec==0 ? ",\"regs_valid\":true" : ",\"regs_valid\":false");
             jw_puts(w,",\"final\":{\"d\":[");
             for (i=0;i<8;i++){ if(i) jw_putc(w,','); jw_putul(w,g_d[i]); }

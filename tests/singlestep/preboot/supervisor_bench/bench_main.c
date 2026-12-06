@@ -7,6 +7,7 @@
 #include "eject.h"
 #include "freestanding.h"
 #include "jsonl_writer.h"
+#include "exc_frame.h"
 #include "../../gen/cpu_tests.h"
 /* Quadra 800 (MC68040). The FPU corpus is gen/fpu_tests.h (consumed by
  * fpu_bench_main.c -- the 040 has an on-chip FPU); the 68040 MMU corpus
@@ -345,6 +346,7 @@ void bench_main(void)
         jw_putc(w, '{');
         jw_puts(w, "\"name\":"); write_name(w, t->name);
         jw_puts(w, ",\"vec\":"); jw_putul(w, crashed_vec);
+        if (crashed_vec) write_exc_frame(w);
         jw_puts(w, crashed_vec ? ",\"trap_state\":" : ",\"final\":");
         write_snap(w, display_snap, display_pc);
         jw_puts(w, "}\n");
