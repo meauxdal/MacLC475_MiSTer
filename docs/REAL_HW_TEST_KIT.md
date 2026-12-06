@@ -12,7 +12,12 @@ A tester has several real Macintosh LC 475s and will run tests for us. This plan
 
 ## What we send
 
-1. **Kit HDA** (bootable System 7.6.1 or 8.1, standard test config, extensions fixed): our Mac OS test app, Snooper 2.0, TattleTech, a Mac diagnostics program, Speedometer 3, Norton System Info, MacBench, and a short ReadMe with the procedure.
+System 7.5.5 throughout: period-correct for the LC 475 and for the published Speedometer, Norton and MacBench figures, lighter than 7.6.1 or 8.1 (fewer extensions, less background activity, less benchmark noise), and it supports the LC 475 without a separate enabler. Nothing in 8.1 (HFS+ mainly) helps a small test disk.
+
+**Matching the core to each machine:** the core's usual test setup (100 MB RAM) is impossible on a real LC 475 (36 MB maximum). For comparison runs the core is set to the tester's RAM size, VRAM size, monitor, addressing mode and disk cache, all read from their TattleTech report, and the same kit image is used.
+
+
+1. **Kit HDA** (bootable System 7.5.5, extensions fixed): our Mac OS test app, Snooper 2.0, TattleTech, a Mac diagnostics program, Speedometer 3, Norton System Info, MacBench, and a short ReadMe with the procedure.
 2. **Pre-boot HDA**: boot block plus freestanding payload that runs in supervisor mode before Mac OS (privileged instructions, MMU, cache control, timing with interrupts off). Writes JSONL results back to its own disk.
 3. **Optional NetBSD/mac68k image**, installed and booted on the core first. The tester only boots it and saves `dmesg`.
 4. **A floppy test disk image** (and instructions to write it to a real floppy) for the floppy checks.
@@ -96,7 +101,6 @@ The CPU type is detected at run time and recorded in the results, so one kit ser
 
 ## Open decisions
 
-- Which System version the kit HDA uses (7.6.1 or 8.1).
 - Which diagnostics program, and whether its licence lets us put it on the image or the tester supplies their own copy.
 - What storage the tester has (decides raw images versus `.sit` and floppy images).
 - Whether any of their units has a full 68040 upgrade.
