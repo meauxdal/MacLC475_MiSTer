@@ -131,8 +131,11 @@ static void run_pass(int s, u32 dtt0, u32 dtt0_os, int cal) {
     int t, i = 0;
     char buf[12];
 
-    *(u32 *)TB(TIMING_SLOT_A3) = TIMING_BASE + 0x40000UL;
-    *(u32 *)TB(TIMING_SLOT_A4) = TIMING_BASE + 0x60000UL;
+    /* Registers carried between tests start from zero each pass, the
+     * walkers at their first lines (D0-D7 = [0..7], A0-A6 = [8..14]). */
+    f_memset(TB(TIMING_SLOT_REGS), 0, 15 * 4);
+    ((u32 *)TB(TIMING_SLOT_REGS))[8 + 3] = TIMING_BASE + 0x40000UL;  /* A3 */
+    ((u32 *)TB(TIMING_SLOT_REGS))[8 + 4] = TIMING_BASE + 0x60000UL;  /* A4 */
     *(u32 *)TB(TIMING_SLOT_A5) = (u32)timing_sample;
 
     for (t = 0; t < TIMING_N_TESTS; t++) {
