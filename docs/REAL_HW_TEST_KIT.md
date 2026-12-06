@@ -36,47 +36,53 @@ The diagnostics tools and TattleTech answer most of a questionnaire on their own
 
 ## Bespoke tests
 
-Built on the existing SingleStepTests framework in `MacII_MiSTer/SingleStepTests` and `MacIIvi_MiSTer/SingleStepTests` (MAME-generated corpora, the `macos_bench` CpuBench app, the `preboot` supervisor bench, the diff tool; 1319/1320 on a real Mac II). Retarget a copy into this repo rather than linking across repos.
+### Starting point
 
-### 1. Integer CPU corpus on the 68040
+The Quadra 800 pre-boot kits in `local/quadra-single-step-tests` (2026-08-28b: `cpu`, `fpu`, `saverestore`, `mmu_full`, `integration`, plus an all-in-one HDA with a 1 MB results region) and the Mac OS CpuBench app already exist. The core matches a real 68040 on the integer corpus (717/717). So functional CPU correctness is settled except for the FPU path, and the tester's time is best spent on what we have no ground truth for: **timing, LC040-specific behaviour, the LC 475's own chipset, and the undefined corners of the machine.** Every test records raw values (cycle counts, register words, whole stack frames), not just pass or fail, so one run answers questions we haven't thought of yet.
 
-- Regenerate the baseline on MAME's 68040 (`maclc475` or `quadra605`). Treat MAME as a starting point only: its 68040 is Musashi-based and gets some 040 details wrong. Real LC 475 results become the golden file, as with the IIvi's real-silicon corrections.
-- User-mode rows go in the Mac OS app; privileged rows (CACR, MOVEC, RTE frames) go in the pre-boot bench.
+### 1. Timing (highest value)
 
-### 2. 68040-only additions
+Nothing in the existing kits measures time, and `tests/timing` plus `AP68040_changelog.md` compare the core to MC68040 User's Manual figures, not to measurements. Add a pre-boot `timing` suite:
 
-- MOVE16 (all forms, alignment), CINV/CPUSH (line, page, all; both caches).
-- 68040 MMU: TC, URP, SRP, ITT0/1, DTT0/1, MMUSR; PTEST and PFLUSH in their 040 encodings; table walks, U/M bit updates, write protect. Translation-off rows are safe on real hardware; live-translation rows run only in the pre-boot bench.
-- Exception stack frames: format $7 access error, format $4 (LC040 F-line and unimplemented FP), format $2, format $3. Compare the whole frame, not just the vector.
-- Misaligned operands and operands across cache lines (ties to the AP68040 FAST_SPLIT work).
+- The `tests/timing` kernels, each in a long unrolled loop with interrupts off, timed by the VIA timer, empty loop subtracted, reported as clocks per iteration.
+- Cache modes as in `gen.py`: write-through, copyback (DTT0 as Mac OS sets it), caches off.
+- Memory kernels: RAM read, write and copy at byte, word, long and MOVE16; line-crossing and misaligned operands; read-after-write and write-burst cases that expose write buffering.
+- VRAM read and write at every depth, with and without video active if the hardware allows blanking; ROM read; VIA, SCSI and SWIM2 register access; noncachable I/O space.
+- Interrupt and exception latency: VIA timer interrupt to first handler instruction; TRAP and bus-error round trips.
+- Each kernel run several times; report minimum, median and maximum so jitter (refresh, video contention) is visible.
 
-### 3. FPU corpus, reclassified
+The same payload on the core gives directly comparable numbers. This is the ground truth for the bus-fidelity goal and the graphics gap.
 
-The 1,328-row FPU corpus from the Mac II is kept, but its expected results depend on the CPU:
+### 2. FPU path on the 68LC040
 
-- **Stock 68LC040**: every FPU instruction traps through vector 11 with the 040 frame. One pass over the whole corpus checks the trap and its frame for every opcode form; this is also where mask-set differences show.
-- **Full 68040 (upgraded unit, if any)**: the hardware-implemented subset must give the Mac II results bit for bit. Transcendentals and other unimplemented operations must trap (unimplemented FP / unsupported data type) with the right frame instead of returning a value.
+The Q800 `fpu` and `saverestore` suites expect a working 68040 FPU. On a stock LC 475 they must instead record what happens:
 
-The CPU type is detected at run time and recorded in the results, so one kit serves both kinds of machine.
+- Detect the CPU at start (the FPU's presence and the PCR/version information where readable) and write it to the results.
+- On a 68LC040: run every FPU corpus row and record the vector, the full exception stack frame (format, effective address, saved PC, opcode words) and the registers on entry. This checks the core's trap behaviour opcode by opcode, and the mask-set bug shows up here if a unit has it.
+- On a full 68040 (an upgraded unit, if any): run the suites as they are; the unimplemented operations must trap with the right frame instead of returning a value.
 
-### 4. Timing (highest value)
+### 3. The LC 475's own hardware
 
-`tests/timing` already measures instruction and bus timing in BCLK clocks in simulation, and `AP68040_changelog.md` compares those to the MC68040 User's Manual, not to measurements. Port the same kernels to the pre-boot bench:
+The Q800 `integration` suite targets Quadra 800 hardware; retarget it to the LC 475 rather than running it as is. Probes, each saving raw readings:
 
-- Each kernel runs in a long unrolled loop with interrupts off, timed by the VIA timer; an empty loop of the same shape is subtracted. Report clocks per iteration at 25 MHz.
-- Modes as in `gen.py`: caches on write-through, caches on copyback (DTT0 as Mac OS sets it), caches off.
-- Add memory and video kernels: RAM read, write and copy (byte, word, long, MOVE16), VRAM read and write at each depth, ROM read, VIA access, and noncachable I/O space.
-- The same payload on the core gives directly comparable numbers. This is the ground truth for the bus-fidelity goal and the graphics gap.
+- **Address map**: walk the whole 32-bit space in coarse steps and record, per region, whether a read bus-errors, returns data, mirrors another region, or returns open-bus values. Then refine around every boundary. The core's address decoder can be checked against it directly.
+- **Register reset and idle values**: VIA1 and VIA2-equivalent registers, DAFB and video controller registers, SWIM2, SCSI, EASC/sound, all read before Mac OS has touched them (pre-boot) and again after.
+- **Video**: DAFB register readbacks and monitor sense for each depth and monitor setting; VBL rate measured with the VIA timer; VRAM size detection and mirroring.
+- **Sound**: EASC register behaviour and FIFO timing (fill rate, interrupt timing).
+- **Cuda**: version, PRAM contents, ADB device list, response latency.
+- **SCSI**: register readback, phase timing, pseudo-DMA throughput.
+- **Floppy**: read a known disk and checksum every sector; write a pattern and read it back; copy a file of known content and verify. Covers the unverified "Install 01" corruption and gives SWIM2 behaviour to compare with `tests/lc475_swim2`.
 
-### 5. Machine identity and registers
+### 4. Machine identity
 
-- Gestalt dump, PRAM dump, ROM checksum and version, machine ID, VIA timer rate.
-- DAFB/video controller and monitor sense readbacks at each depth and monitor setting.
-- Cuda version and ADB device list.
+Gestalt dump, ROM checksum and version, machine ID, PRAM dump, VIA timer rate, CPU detection result. Saved by the Mac OS app alongside the TattleTech report.
 
-### 6. Floppy
+### Harness changes
 
-- Read a known disk and checksum every sector; write a pattern disk and read it back; copy a file of known content and verify. Covers the unverified "Install 01" corruption on real hardware and gives SWIM2 behaviour to compare with `tests/lc475_swim2`.
+- One all-in-one LC 475 pre-boot HDA (same layout as the Q800 one: suites plus a results region), plus the Mac OS app on the kit HDA. Keep the Q800 integer suite in, as a cheap confirmation run.
+- Results include the kit version, the machine's ROM checksum and CPU detection, so returned files identify themselves.
+- Each suite writes its results before the next one starts, so a crash late in the run doesn't lose earlier data; a crash in a suite is itself recorded on the next boot.
+- Run the finished kit on the current core build first, exactly as the tester will, and keep those results as the comparison set.
 
 ## Third-party tools
 
@@ -99,30 +105,13 @@ Licensing is not a concern: abandonware on a private image for a single tester. 
 
 ## Work order
 
-1. Copy the SingleStepTests framework into `tests/singlestep/` and get the integer corpus running on the core's AP68040 in Verilator.
-2. Regenerate the MAME 68040 baseline; add the 040-only rows and the reclassified FPU expectations.
-3. Port `tests/timing` kernels and the memory/video kernels to the pre-boot bench; run on the core.
-4. Add identity, register and floppy tests; build the kit HDA and pre-boot HDA; run both on the core end to end (this is the dress rehearsal).
-5. Write the one-page procedure; send the kit.
-6. Diff returned results against the core; file each difference as a core issue or a recorded unit-to-unit difference.
-
-## Core results so far
-
-The core has already run the full Mac OS CpuBench integer corpus (`Results.jsonl`, 717 rows). Against the IIvi golden file: 661/715 match, 18 expected traps match. Most of the rest is harness noise, not CPU bugs, because the Mac OS app's scratch area sits at a heap address rather than MAME's `$1800`:
-
-- PEA, EXG with address registers, `MOVE.L A6,D0`, MOVEM with address registers: the stored value is the scratch address itself, so it differs on every machine.
-- Absolute-address and memory-indirect reads (`$1820`, `([bd,A6]...)`): under Mac OS these read low memory, not the planted test data.
-- MOVEC CACR/VBR/SFC/DFC: these read live Mac OS state. The core's CACR `$80008000` (both 68040 caches on) is correct for an LC 475.
-
-Rows that only a real LC 475 can settle (undefined flags, where the 68040 may differ from the 68020/030 and from MAME):
-
-- ABCD, SBCD, NBCD: N and V bits (core `$11`, MAME and real Mac II `$19`/`$1B`).
-- CHK.L in bounds: Z (core sets it).
-- CHK2/CMP2: N bit.
-- DIVS/DIVU overflow: N and Z.
-- `BSR.W / RTD #4` traps with a bus error on the core and `EXG A0,A7` traps with vector 4; both also misbehave on the real Mac II, so they may be harness problems, but the LC 475 result tells us which.
-
-Before the kit goes out: make the harness address-independent (store results relative to the scratch base, plant test data in the app's own buffer instead of low memory), then rerun on the current core build with the exact kit image so both sides use the same app binary.
+1. Find the source that built the Q800 kits and bring it into this repo (`tests/singlestep/`).
+2. Timing suite: port the `tests/timing` kernels and add the memory, VRAM, I/O and latency kernels; run on the core.
+3. FPU suites: CPU detection and the LC040 trap-recording mode.
+4. LC 475 hardware suite: address map, register values, video, sound, Cuda, SCSI, floppy.
+5. Build the all-in-one pre-boot HDA and the kit HDA; run both on the current core exactly as the tester will (the dress rehearsal).
+6. Write the one-page procedure; send the kit.
+7. Diff returned results against the core; file each difference as a core issue or a recorded unit-to-unit difference.
 
 ## Still unknown
 
