@@ -4,6 +4,23 @@
 import os, sys
 PASSES = int(os.environ.get('PASSES', '3'))
 SUITE = int(os.environ.get('SUITE', '1'))   # 2: the second set of tests (the marker has room for 63)
+# BASE moves every absolute address the program uses (vectors, stubs, data)
+# by a constant: 0 for the simulator; the hardware bench (HW=1, see
+# build_hw below) runs the same code at BASE on a real machine.
+BASE = int(os.environ.get('BASE', '0'), 0)
+HW = os.environ.get('HW', '0') == '1'
+# Hardware bench layout, offsets from BASE (above the data the tests use).
+HW_KTAB = 0x7F000      # u16 per test: repeat count - 1, written by the bench
+HW_LOG = 0x7F400       # u16 per marker: VIA timer 2 sample
+HW_SLOT_A3 = 0x7FF00   # walker registers, carried from one test to the next
+HW_SLOT_A4 = 0x7FF04
+HW_SLOT_A5 = 0x7FF08   # the bench's timer-sample routine
+HW_SLOT_VRAM = 0x7FF10 # suite 6: a free stretch of the framebuffer
+HW_SLOT_ROM = 0x7FF14  # suite 6: ROMBase
+HW_SLOT_VIA = 0x7FF18  # suite 6: VIA1 base
+def ab(a):
+    v = a + BASE
+    return (v >> 16) & 0xFFFF, v & 0xFFFF
 MEMLONGS = 1 << 17
 MARK = 0x50000000          # outside RAM: never cached, always a bus write
 
@@ -16,10 +33,37 @@ def build(mode):
     def emit(*ws):
         for w in ws:
             put16(st["pc"], w & 0xFFFF); st["pc"] += 2
-    def marker(i): emit(0x7E00 | (i & 0x7F), 0x23C7, MARK >> 16, MARK & 0xFFFF)
+    def marker(i):
+        if HW: emit(0x3E3C, i & 0xFFFF, 0x4E95)        # MOVE.W #i,D7 / JSR (A5)
+        else: emit(0x7E00 | (i & 0x7F), 0x23C7, MARK >> 16, MARK & 0xFFFF)
     def test(name, units, um, setup, body, suite=1):
         if suite != SUITE: return
         i = len(tests)
+        if HW:
+            # One callable fragment per test, run by the bench with VBR =
+            # BASE.  Two timed loops of K turns (K - 1 in HW_KTAB): setup +
+            # body, then setup alone; the body's time is the difference.
+            # The sort cases check the previous turn's result in their
+            # setup, so their second loop is empty (bsetup = 0).
+            bsetup = not name.startswith("sort")
+            entry = st["pc"]
+            emit(0x247C, *ab(0x380))                    # MOVEA.L #$380,A2
+            emit(0x2679, *ab(HW_SLOT_A3))               # MOVEA.L slot,A3
+            emit(0x2879, *ab(HW_SLOT_A4))               # MOVEA.L slot,A4
+            emit(0x2A79, *ab(HW_SLOT_A5))               # MOVEA.L slot,A5
+            for half in (0, 1):
+                marker(4*i + 2*half)
+                emit(0x3A39, *ab(HW_KTAB + 2*i))        # MOVE.W K-1,D5
+                again = st["pc"]
+                if half == 0 or bsetup: setup()
+                if half == 0: body()
+                emit(0x51CD, (again - (st["pc"] + 2)) & 0xFFFF)   # DBRA D5,again
+                marker(4*i + 2*half + 1)
+            emit(0x23CB, *ab(HW_SLOT_A3))               # MOVE.L A3,slot
+            emit(0x23CC, *ab(HW_SLOT_A4))               # MOVE.L A4,slot
+            emit(0x4E75)                                # RTS
+            tests.append((name, units, um, entry, int(bsetup)))
+            return
         # Each test runs twice in a row and the second run is the one timed
         # (the bench keeps the last): its code is then in the instruction
         # cache, 4 Kbytes as the MC68040's, which the whole program is not.
@@ -34,33 +78,35 @@ def build(mode):
             for _ in range(n): emit(*ws)
         return f
     def nop(): pass
-    def lea_a0(): emit(0x41F9, 0x0002, 0x0000)                      # LEA $20000,A0
-    def lea_a01(): emit(0x41F9, 0x0002, 0x0000, 0x43F9, 0x0002, 0x1000)
+    def lea_a0(): emit(0x41F9, *ab(0x20000))                        # LEA $20000,A0
+    def lea_a01(): emit(0x41F9, *ab(0x20000), 0x43F9, *ab(0x21000))
 
-    put32(0, 0x00008000); put32(4, 0x00001000)
-    put32(10*4, 0x300); put32(32*4, 0x310)
+    put32(0, BASE + 0x8000); put32(4, BASE + 0x1000)
+    put32(10*4, BASE + 0x300); put32(32*4, BASE + 0x310)
     put16(0x300, 0x54AF); put16(0x302, 0x0002); put16(0x304, 0x4E73)   # ADDQ.L #2,2(A7); RTE
     put16(0x310, 0x4E73)                                               # RTE
     put16(0x380, 0x4E75)                                               # RTS
     put16(0x390, 0x61EE); put16(0x392, 0x4E75)                         # BSR.S $380; RTS
-    put32(33*4, 0x320); put32(34*4, 0x328)
+    put32(33*4, BASE + 0x320); put32(34*4, BASE + 0x328)
     put16(0x320, 0x7201); put16(0x322, 0x4E73)                         # TRAP #1: MOVEQ #1,D1 (Z=0); RTE
     put16(0x328, 0x7200); put16(0x32A, 0x4E73)                         # TRAP #2: MOVEQ #0,D1 (Z=1); RTE
     # TRAP #3 returns to user mode (S cleared in the stacked SR); TRAP #4 checks
     # the user code's push went to the USP ($7800 - 4), resets it, and returns
     # to supervisor mode.  A wrong stack: BNE.S * (a TIMEOUT).
-    put32(35*4, 0x330); put32(36*4, 0x340)
+    put32(35*4, BASE + 0x330); put32(36*4, BASE + 0x340)
     for i, w in enumerate((0x0257, 0xDFFF, 0x4E73)): put16(0x330 + 2*i, w)
-    for i, w in enumerate((0x4E69, 0xB3FC, 0x0000, 0x77FC, 0x66FE, 0x0057, 0x2000, 0x4E60, 0x4E73)):
+    for i, w in enumerate((0x4E69, 0xB3FC, *ab(0x77FC), 0x66FE, 0x0057, 0x2000, 0x4E60, 0x4E73)):
         put16(0x340 + 2*i, w)
 
-    if mode == "cb":
+    if HW: pass                                         # the bench sets the cache mode
+    elif mode == "cb":
         emit(0x203C, 0x0000, 0xC020, 0x4E7B, 0x0006)    # DTT0: $00xxxxxx, copyback
-    emit(0x203C, 0x8000, 0x8000, 0x4E7B, 0x0002)        # CACR: both caches on
-    emit(0x47F9, 0x0004, 0x0000)                        # LEA $40000,A3 (read-miss walker)
-    emit(0x49F9, 0x0006, 0x0000)                        # LEA $60000,A4 (write-miss walker)
-    emit(0x45F9, 0x0000, 0x0380)                        # LEA $380,A2
-    emit(0x7C00 | PASSES)                              # MOVEQ #PASSES,D6
+    if not HW: emit(0x203C, 0x8000, 0x8000, 0x4E7B, 0x0002)   # CACR: both caches on
+    if not HW:
+        emit(0x47F9, *ab(0x40000))                      # LEA $40000,A3 (read-miss walker)
+        emit(0x49F9, *ab(0x60000))                      # LEA $60000,A4 (write-miss walker)
+        emit(0x45F9, *ab(0x380))                        # LEA $380,A2
+        emit(0x7C00 | PASSES)                          # MOVEQ #PASSES,D6
     top = st["pc"]
     N = 64
     test("(empty: marker overhead)", 1, 0, nop, nop)
@@ -124,7 +170,7 @@ def build(mode):
     test("D-cache write miss: MOVE.L D0,(A4) / LEA 16(A4),A4", N, -1, nop, rep(N, 0x2880, 0x49EC, 0x0010))
     # controls for the store/load stall: the same moves with the two addresses in
     # different cache sets, and an unrelated store followed by a load
-    def lea_a01x(): emit(0x41F9, 0x0002, 0x0000, 0x43F9, 0x0002, 0x1040)
+    def lea_a01x(): emit(0x41F9, *ab(0x20000), 0x43F9, *ab(0x21040))
     test("MOVE.L (A0),(A1), other set", N, 1, lea_a01x, rep(N, 0x2290))
     test("MOVE.L D0,(A1) / MOVE.L (A0),D1, other set", N, 2, lea_a01x, rep(N, 0x2280, 0x2210))
     test("MOVE.L D0,(A1) / ADD.L D2,D3 / MOVE.L (A0),D1, other set", N, 3, lea_a01x, rep(N, 0x2280, 0xD682, 0x2210))
@@ -132,7 +178,7 @@ def build(mode):
     # operand lies inside a half-line (two long words) and two when it crosses
     # a half-line or a line; a write inside a line takes one.  UM 10.1 leaves
     # the timing to the reader: the figure here is one clock per extra access.
-    def lea_o(off): return lambda: emit(0x41F9, 0x0002, off)
+    def lea_o(off): return lambda: emit(0x41F9, *ab(0x20000 + off))
     test("misaligned MOVE.L (A0),D0, line+6 (two half-lines)", N, 2, lea_o(6), rep(N, 0x2010))
     test("misaligned MOVE.L (A0),D0, line+14 (two lines)", N, 2, lea_o(14), rep(N, 0x2010))
     test("misaligned MOVE.L D0,(A0), line+2 (one line)", N, 1, lea_o(2), rep(N, 0x2080))
@@ -140,10 +186,10 @@ def build(mode):
     # the same across two lines that are not in the cache: the first pass
     # ("cold") is the figure, later passes find them cached
     test("cold: MOVE.L (A0),D0 across two lines / LEA 16(A0),A0", N, -1,
-         lambda: emit(0x41F9, 0x0003, 0x000E), rep(N, 0x2010, 0x41E8, 0x0010))
+         lambda: emit(0x41F9, *ab(0x3000E)), rep(N, 0x2010, 0x41E8, 0x0010))
     test("cold: MOVE.L D0,(A0) across two lines / LEA 16(A0),A0", N, -1,
-         lambda: emit(0x41F9, 0x0003, 0x800E), rep(N, 0x2080, 0x41E8, 0x0010))
-    def cp(src, dst): return lambda: emit(0x41F9, 0x0002, src, 0x43F9, 0x0002, 0x1040 + dst, 0x7063)
+         lambda: emit(0x41F9, *ab(0x3800E)), rep(N, 0x2080, 0x41E8, 0x0010))
+    def cp(src, dst): return lambda: emit(0x41F9, *ab(0x20000 + src), 0x43F9, *ab(0x21040 + dst), 0x7063)
     cploop = lambda: emit(0x22D8, 0x51C8, 0xFFFC)
     test("loop: MOVE.L (A0)+,(A1)+ / DBRA (x100), other set", 100, 5, cp(0, 0), cploop)
     test("loop: same, source +1 (UM 5.5)", 100, 6, cp(1, 0), cploop)
@@ -227,14 +273,14 @@ def build(mode):
     t3("2 words: LEA 4(A0),A1 (UM 2)", 2, 0x43E8, 4)
     t3("3 words: MOVE.L #imm,D0", 1, 0x203C, 0x1234, 0x5678)
     t3("3 words: ADDI.L #imm,D0", 1, 0x0680, 0, 1)
-    t3("3 words: LEA (xxx).L,A1", 1, 0x43F9, 0x0002, 0x0000)
-    t3("3 words: MOVE.L (xxx).L,D0", 1, 0x2039, 0x0002, 0x0000)
-    t3("3 words: MOVE.L D0,(xxx).L", 1, 0x23C0, 0x0002, 0x0000)
+    t3("3 words: LEA (xxx).L,A1", 1, 0x43F9, *ab(0x20000))
+    t3("3 words: MOVE.L (xxx).L,D0", 1, 0x2039, *ab(0x20000))
+    t3("3 words: MOVE.L D0,(xxx).L", 1, 0x23C0, *ab(0x20000))
     t3("3 words: MOVE.L #imm,(A0)", 1, 0x20BC, 0x1234, 0x5678, setup=lea_a0)
     t3("4 words: MOVE.L #imm,4(A0) (UM 2)", 2, 0x217C, 0x1234, 0x5678, 4, setup=lea_a0)
-    t3("5 words: MOVE.L #imm,(xxx).L (UM 2)", 2, 0x23FC, 0x1234, 0x5678, 0x0002, 0x0000)
-    t3("5 words: MOVE.L (xxx).L,(xxx).L (UM 2)", 2, 0x23F9, 0x0002, 0x0000, 0x0002, 0x1040)
-    t3("5 words: CMPI.L #imm,(xxx).L (UM 2)", 2, 0x0CB9, 0x1234, 0x5678, 0x0002, 0x0000)
+    t3("5 words: MOVE.L #imm,(xxx).L (UM 2)", 2, 0x23FC, 0x1234, 0x5678, *ab(0x20000))
+    t3("5 words: MOVE.L (xxx).L,(xxx).L (UM 2)", 2, 0x23F9, *ab(0x20000), *ab(0x21040))
+    t3("5 words: CMPI.L #imm,(xxx).L (UM 2)", 2, 0x0CB9, 0x1234, 0x5678, *ab(0x20000))
     t3("1 + 3 words: MOVE.L D0,D1 / MOVE.L #imm,D0", 2, 0x2200, 0x203C, 0x1234, 0x5678)
     t3("1 + 2 words: MOVE.L D0,D1 / ADDI.W #1,D0", 2, 0x2200, 0x0640, 1)
     # unconditional changes of flow, each over one skipped word
@@ -242,7 +288,7 @@ def build(mode):
     t3("BRA.L", 2, 0x60FF, 0x0000, 0x0006, 0x7200)
     def jmp_abs():
         for _ in range(N):
-            t = st["pc"] + 8; emit(0x4EF9, t >> 16, t & 0xFFFF, 0x7200)
+            t = st["pc"] + 8 + BASE; emit(0x4EF9, t >> 16, t & 0xFFFF, 0x7200)
     test("JMP (xxx).L", N, 3, nop, jmp_abs, suite=3)
     t3("JMP (d16,PC)", 6, 0x4EFA, 0x0004, 0x7200)
     t3("BRA.S to a 3-word instruction (MOVE.L #imm,D0)", 3, 0x6002, 0x7200, 0x203C, 0x1234, 0x5678)
@@ -272,7 +318,7 @@ def build(mode):
             for _ in range(n): emit(0x6100, (tgt - (st["pc"] + 2)) & 0xFFFF)
         return f
     test("BSR.W / RTS", 32, 7, nop, bsr3(0x380, 32), suite=3)
-    t3("JSR (xxx).L / RTS", 8, 0x4EB9, 0x0000, 0x0380, units=32)
+    t3("JSR (xxx).L / RTS", 8, 0x4EB9, *ab(0x380), units=32)
     t3("JSR 0(A2) / RTS", 9, 0x4EAA, 0x0000, units=32)
     test("BSR.W / BSR.S / RTS / RTS (two deep)", 32, 14, nop, bsr3(0x390, 32), suite=3)
     t3("PEA 4(PC) / RTS (a return no call made)", 9, 0x487A, 0x0004, 0x4E75, units=32)
@@ -340,10 +386,10 @@ def build(mode):
     # line; and without the CPUSHA a fill of any length would replace that
     # one way of each set, leaving the walk's lines of the case before
     def fillc(op):
-        return lambda: emit(0xF478, 0x41F9, 0x0002, 0x0000, 0x323C, 0x00FF, op, 0x41E8, 0x0010,
+        return lambda: emit(0xF478, 0x41F9, *ab(0x20000), 0x323C, 0x00FF, op, 0x41E8, 0x0010,
                             0x51C9, 0xFFF8)
     def walk(op):
-        return lambda: emit(0x43F9, 0x0003, 0x0000, 0x323C, 0x003F, op, 0x43E9, 0x0010, 0x51C9, 0xFFF8)
+        return lambda: emit(0x43F9, *ab(0x30000), 0x323C, 0x003F, op, 0x43E9, 0x0010, 0x51C9, 0xFFF8)
     for nm, f in (("clean", 0x2010), ("dirty", 0x2080)):
         test("miss, %s victim: MOVE.L (A1),D0 / LEA 16(A1),A1 / DBRA" % nm, 64, 6, fillc(f), walk(0x2011), suite=4)
         test("miss, %s victim: MOVE.L D0,(A1) / LEA / DBRA" % nm, 64, 6, fillc(f), walk(0x2280), suite=4)
@@ -354,7 +400,7 @@ def build(mode):
     # word of the same line read right after the missed one
     def walkw(*ws):
         n = len(ws) + 3       # the words from the loop top to DBRA's extension
-        return lambda: emit(0x43F9, 0x0003, 0x0000, 0x323C, 0x003F, *ws, 0x43E9, 0x0010,
+        return lambda: emit(0x43F9, *ab(0x30000), 0x323C, 0x003F, *ws, 0x43E9, 0x0010,
                             0x51C9, (-(2 * n)) & 0xFFFF)
     test("miss, then use + 6 x ADDQ: MOVE.L (A1),D0 / ADD.L D0,D2 / ... / LEA / DBRA", 64, -1,
          fillc(0x2010), walkw(0x2011, 0xD480, 0x5282, 0x5282, 0x5282, 0x5282, 0x5282, 0x5282), suite=4)
@@ -372,15 +418,15 @@ def build(mode):
     # the partition checked (from A3, where it ended): every long below A3
     # under the pivot, every one from A3 on not; else BRA.S * (a TIMEOUT)
     def srt_chk():
-        emit(0x41F9, 0x0007, 0xC000,                    # LEA $7C000,A0
+        emit(0x41F9, *ab(0x7C000),                      # LEA $7C000,A0
              0xB1CB, 0x6406, 0xB698, 0x62F8, 0x60FE,   # below A3: CMP.L (A0)+,D3 / BHI
-             0xB1FC, 0x0007, 0xE000, 0x6406, 0xB698, 0x63F4, 0x60FE)   # from A3: BLS
+             0xB1FC, *ab(0x7E000), 0x6406, 0xB698, 0x63F4, 0x60FE)   # from A3: BLS
     def srt_set(cold):
         def f():
             if not cold: srt_chk()                      # the cold case's result
-            emit(0x41F9, 0x0007, 0x8000, 0x43F9, 0x0007, 0xC000, 0x323C, 0x07FF, 0x22D8, 0x51C9, 0xFFFC)
+            emit(0x41F9, *ab(0x78000), 0x43F9, *ab(0x7C000), 0x323C, 0x07FF, 0x22D8, 0x51C9, 0xFFFC)
             if cold: emit(0xF478)
-            emit(0x263C, piv >> 16, piv & 0xFFFF, 0x47F9, 0x0007, 0xC000, 0x45F9, 0x0007, 0xDFFC)
+            emit(0x263C, piv >> 16, piv & 0xFFFF, 0x47F9, *ab(0x7C000), 0x45F9, *ab(0x7DFFC))
             while (st["pc"] + 8) % 16 != 2: emit(0x7000)
         return f
     srt_body = lambda: emit(0x600A, 0x2813, 0x2692, 0x2484, 0x6002, 0x588B, 0xB693, 0x62FA,
@@ -388,7 +434,7 @@ def build(mode):
     def t4(name, um, *ws, units=N, setup=nop): test(name, units, um, setup, rep(units, *ws), suite=4)
     t4("ADDQ.L #1,(A0) / MOVE.L 4(A0),D0 (same line, other bytes)", 2, 0x5290, 0x2028, 4, setup=lea_a0)
     t4("MOVE.L D1,(A0) / MOVE.L 4(A0),D0 (same line, other bytes)", 2, 0x2081, 0x2028, 4, setup=lea_a0)
-    a6 = lambda: emit(0x4DF9, 0x0002, 0x0000)
+    a6 = lambda: emit(0x4DF9, *ab(0x20000))
     t4("MOVE.L 8(A6),-(A7) / PEA 12(A6) / ADDQ.L #8,A7", 5, 0x2F2E, 8, 0x486E, 12, 0x508F, setup=a6)
     t4("MOVE.L D0,-(A7) / PEA 12(A6) / ADDQ.L #8,A7", 4, 0x2F00, 0x486E, 12, 0x508F, setup=a6)
     ptr = lambda: (lea_a0(), emit(0x2088))
@@ -404,7 +450,7 @@ def build(mode):
             emit(0x7000, 0x4E41, 0x6702, 0x60FE)        # MOVEQ #0,D0 / TRAP #1 / BEQ.S +2 / BRA.S *
             emit(0x7001, 0x4E42, 0x6602, 0x60FE)        # MOVEQ #1,D0 / TRAP #2 / BNE.S +2 / BRA.S *
     test("RTE restores the CCR: MOVEQ/TRAP/Bcc, handler flips Z", 16, -1, nop, rteccr, suite=5)
-    usp = lambda: emit(0x41F9, 0x0000, 0x7800, 0x4E60)  # LEA $7800,A0 / MOVE A0,USP
+    usp = lambda: emit(0x41F9, *ab(0x7800), 0x4E60)  # LEA $7800,A0 / MOVE A0,USP
     test("RTE to user mode, then MOVE.L D7,-(A7) to the USP (TRAP #3/#4)", 8, -1, usp,
          rep(8, 0x4E43, 0x2F07, 0x4E44), suite=5)
     test("sort line partition, cache emptied first", 1, -1, srt_set(True), srt_body, suite=5)
@@ -414,12 +460,38 @@ def build(mode):
     # miss (MOVE.L (A1),D0), MOVE.L D1,d(A1), MOVE.L d(A1),D2, checked
     # (a wrong value: BRA.S *, a TIMEOUT); 64 lines at $70000, cache emptied
     def stld(d):
-        st_set = lambda: emit(0xF478, 0x43F9, 0x0007, 0x0000, 0x223C, 0xA5A5, 0x0000, 0x383C, 0x003F)
+        st_set = lambda: emit(0xF478, 0x43F9, *ab(0x70000), 0x223C, 0xA5A5, 0x0000, 0x383C, 0x003F)
         body = lambda: emit(0x2011, 0x2341, d, 0x2429, d, 0xB481, 0x6702, 0x60FE, 0x5281,
                             0x43E9, 0x0010, 0x51CC, 0xFFE8)
         test("line filling: miss, MOVE.L D1,%d(A1), MOVE.L %d(A1),D2, checked" % (d, d), 64, -1,
              st_set, body, suite=5)
     for d in (4, 8, 12): stld(d)
+    # The sixth set, hardware only: the machine's memories and devices
+    # (addresses from the bench at run time, through the HW_SLOT_ slots).
+    # VRAM: a stretch below the bench's text, rewritten every turn.
+    vram = lambda: emit(0x2079, *ab(HW_SLOT_VRAM))      # MOVEA.L slot,A0
+    vram01 = lambda: emit(0x2079, *ab(HW_SLOT_VRAM), 0x2279, *ab(HW_SLOT_VRAM), 0xD3FC, 0, 0x4000)
+    ram_vram = lambda: emit(0x2079, *ab(HW_SLOT_VRAM), 0x43F9, *ab(0x20000))
+    rom = lambda: emit(0x2079, *ab(HW_SLOT_ROM))
+    via = lambda: emit(0x2079, *ab(HW_SLOT_VIA), 0xD1FC, 0, 0x1E00)   # + ORA (no handshake)
+    def t6(name, um, *ws, units=N, setup=nop): test(name, units, um, setup, rep(units, *ws), suite=6)
+    test("(empty: marker overhead)", 1, 0, nop, nop, suite=6)
+    t6("RAM read, cached: MOVE.L (A0),D0", 1, 0x2010, setup=lea_a0)
+    t6("VRAM read: MOVE.L (A0)+,D0", -1, 0x2018, setup=vram)
+    t6("VRAM read: MOVE.W (A0)+,D0", -1, 0x3018, setup=vram)
+    t6("VRAM read: MOVE.B (A0)+,D0", -1, 0x1018, setup=vram)
+    t6("VRAM write: MOVE.L D0,(A0)+", -1, 0x20C0, setup=vram)
+    t6("VRAM write: MOVE.W D0,(A0)+", -1, 0x30C0, setup=vram)
+    t6("VRAM write: MOVE.B D0,(A0)+", -1, 0x10C0, setup=vram)
+    t6("VRAM to VRAM: MOVE.L (A0)+,(A1)+", -1, 0x22D8, setup=vram01)
+    t6("RAM to VRAM: MOVE.L (A1)+,(A0)+", -1, 0x20D9, setup=ram_vram)
+    t6("MOVE16 RAM to RAM: (A0)+,(A1)+", -1, 0xF620, 0x9000, units=16, setup=lea_a01x)
+    t6("MOVE16 RAM to VRAM: (A1)+,(A0)+", -1, 0xF621, 0x8000, units=16, setup=ram_vram)
+    t6("ROM read: MOVE.L (A0)+,D0", -1, 0x2018, setup=rom)
+    t6("ROM read, same long: MOVE.L (A0),D0", -1, 0x2010, setup=rom)
+    t6("VIA1 read: MOVE.B (A0),D0", -1, 0x1010, units=16, setup=via)
+    if HW:
+        return mem, tests, st["pc"]
     emit(0x7E7F, 0x23C7, MARK >> 16, MARK & 0xFFFF)     # marker $7F: end of pass
     emit(0x5386)                                        # SUBQ.L #1,D6
     emit(0x6600, (top - (st["pc"] + 2)) & 0xFFFF)       # BNE.W top
@@ -432,4 +504,46 @@ def build(mode):
     with open("tests.txt", "w", newline="\n") as f:
         for n, u, um in tests: f.write("%d|%d|%s\n" % (u, um, n))
 
-build("wt"); build("cb")
+def build_hw():
+    # HW=1: one image per suite (code and stubs from 0, the sort data at
+    # $78000) and the list of tests, as a C header for the supervisor
+    # bench (tests/singlestep/preboot/supervisor_bench/timing_bench_main.c).
+    global SUITE
+    out = os.environ.get("OUT", "timing_hw.h")
+    imgs = []; rows = []; data = None
+    for s in range(1, 7):
+        SUITE = s
+        mem, tests, end = build("hw")
+        imgs.append(bytes(mem[:end]))
+        data = bytes(mem[0x78000:0x7E004])
+        for (name, units, um, entry, bsetup) in tests:
+            rows.append((s, name, units, um, entry, bsetup))
+    def arr(nm, b):
+        lines = ["static const unsigned char %s[%d] = {" % (nm, len(b))]
+        for i in range(0, len(b), 24):
+            lines.append("  " + ",".join("0x%02X" % x for x in b[i:i+24]) + ",")
+        lines.append("};")
+        return "\n".join(lines)
+    with open(out, "w", newline="\n") as f:
+        f.write("/* Generated by tests/timing/gen.py (HW=1 BASE=0x%X). Do not edit. */\n" % BASE)
+        f.write("#define TIMING_BASE 0x%XUL\n" % BASE)
+        for k in ("KTAB", "LOG", "SLOT_A3", "SLOT_A4", "SLOT_A5", "SLOT_VRAM", "SLOT_ROM", "SLOT_VIA"):
+            f.write("#define TIMING_%s 0x%XUL\n" % (k, globals()["HW_" + k]))
+        f.write("#define TIMING_DATA_OFF 0x78000UL\n#define TIMING_SPAN 0x80000UL\n")
+        f.write("#define TIMING_N_SUITES 6\n#define TIMING_N_TESTS %d\n" % len(rows))
+        for i, b in enumerate(imgs): f.write(arr("timing_img%d" % (i + 1), b) + "\n")
+        f.write(arr("timing_data", data) + "\n")
+        f.write("static const unsigned char *const timing_imgs[6] = {%s};\n"
+                % ",".join("timing_img%d" % (i + 1) for i in range(6)))
+        f.write("static const unsigned long timing_img_len[6] = {%s};\n"
+                % ",".join(str(len(b)) for b in imgs))
+        f.write("typedef struct { const char *name; unsigned char suite, bsetup; short um;\n"
+                "                 unsigned short units, entry; } TimingTest;\n")
+        f.write("static const TimingTest timing_tests[TIMING_N_TESTS] = {\n")
+        for (s, name, units, um, entry, bsetup) in rows:
+            f.write('  {"%s", %d, %d, %d, %d, 0x%X},\n' % (name.replace('"', '\\"'), s, bsetup, um, units, entry))
+        f.write("};\n")
+    print("wrote", out, "tests", len(rows), "image bytes", [len(b) for b in imgs])
+
+if HW: build_hw()
+else: build("wt"); build("cb")

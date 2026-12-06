@@ -128,6 +128,33 @@ FPU_SCSI_OBJS := $(BUILD)/payload_entry_cpu.o \
 $(BUILD)/payload_fpu_scsi.elf: $(FPU_SCSI_OBJS) $(PAYLOAD_LD)
 	$(LD) $(LDFLAGS) -T $(PAYLOAD_LD) -o $@ $(FPU_SCSI_OBJS)
 
+# ---------- Timing bench payload (LC 475 addition) ----------
+# tests/timing/gen.py (HW=1) relocates the Verilator timing kernels to
+# TIMING_BASE and writes them as callable fragments into timing_hw.h.
+TIMING_BASE ?= 0x100000
+TIMING_GEN  := ../../../timing/gen.py
+timing:      $(BUILD)/boot_stub_patch.bin $(BUILD)/payload_timing_scsi.bin
+.PHONY: timing
+$(BUILD)/timing_hw.h: $(TIMING_GEN) | $(BUILD)
+	HW=1 BASE=$(TIMING_BASE) OUT=$@ python3 $(TIMING_GEN)
+$(BUILD)/timing_bench_main.o: timing_bench_main.c $(BUILD)/timing_hw.h $(COMMON_RUNTIME)/exc_frame.h | $(BUILD)
+	$(CC) $(CFLAGS) -I$(BUILD) -c -o $@ $<
+$(BUILD)/timing_sample.o: timing_sample.s | $(BUILD)
+	$(AS) $(ASFLAGS) -o $@ $<
+TIMING_OBJS := $(BUILD)/payload_entry_cpu.o \
+               $(BUILD)/variant_cpu_scsi.o \
+               $(BUILD)/timing_bench_main.o \
+               $(BUILD)/timing_sample.o \
+               $(BUILD)/jsonl_writer.o \
+               $(BUILD)/freestanding.o \
+               $(BUILD)/eject.o \
+               $(BUILD)/font_ascii.o \
+               $(BUILD)/recovery.o \
+               $(BUILD)/fline_shim.o \
+               $(BUILD)/fline_shim_report.o
+$(BUILD)/payload_timing_scsi.elf: $(TIMING_OBJS) $(PAYLOAD_LD)
+	$(LD) $(LDFLAGS) -T $(PAYLOAD_LD) -o $@ $(TIMING_OBJS)
+
 # ---------- CPU+FPU integration payloads (full corpus + FSAVE/FRESTORE) ----------
 CPU_FPU_COMMON_OBJS := $(BUILD)/payload_entry_cpu.o \
                  $(BUILD)/variant_cpu_scsi.o \
