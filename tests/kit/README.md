@@ -13,17 +13,18 @@ The assembled kit lives in `D:\MiSTer\Macintosh\97 Hardfiles\LC475 Test Kit`. Up
 
 ## Benchmark disk
 
-System 7.5.5 (the clean Universal install `NEWOS755.hdv`) plus Speedometer 4.02, Norton Utilities 3.5.3, MacBench 3.0 and Snooper 2.0 in a `Benchmarks` folder, aliases to each on the desktop, and a SimpleText "Read Me First" (its text is in the script). Sources, all from `D:\MiSTer\Macintosh`:
+System 7.5.5 (the clean Universal install `NEWOS755.hdv`) plus Speedometer 4.02, Norton Utilities 3.5.3, Norton System Info 3.1.3, MacBench 3.0 and Snooper 2.0 in a `Benchmarks` folder, aliases to each on the desktop, and a SimpleText "Read Me First" (its text is in the script). Sources, all from `D:\MiSTer\Macintosh`:
 
 - `04 SSW & Mac OS\Clean OS Hardfiles and Folders\NEWOS755.hdv`
 - `02 Applications\Speedometer\Speedo402.sit` (holds the raw HFS `Speedo402.img`)
 - `02 Applications\Snooper_2.0.image_.sit` (holds a DiskCopy 4.2 `Snooper 2.0.image`)
 - `88 Collections\...\Norton Utilities 3.5 CD\Norton Utilities CD.img.sit.hqx`: the CD carries the 3.5.3 apps as loose files under `Install Files`, so no installer run is needed. The `Norton Utilities 3.5.3.sea` floppy set is ShrinkWrap-compressed installer disks and is not used.
-- `02 Applications\MacBench\MacBench-30.sit__0.bin`: the standalone 3.0 release (application, sample results and suites). It runs from the hard disk; only its CD-ROM tests need the MacBench CD. MacBench 4.0 is not used: it is too late for this machine and needs its CD. The disk keeps about 78 MB free, above the 60 MB MacBench's disk mixes need.
+- `02 Applications\norton_3.1.3.sit`: four DiskCopy 4.2 floppies. Only System Info is taken (loose and uncompressed on `Utilities Disk 2.image`), plus the `Benchmark Results` comparison files from `Install Me First.image`. Its benchmark scale differs from 3.5.3's, so both versions ship. It uses the 3.5.3 `NUM Shared Libraries` in Preferences, since both versions use the same file name there.
+- `02 Applications\MacBench\MacBench-30.sit__0.bin`: the standalone 3.0 release (application, sample results and suites). It runs from the hard disk; only its CD-ROM tests need the MacBench CD. MacBench 4.0 is not used: it is too late for this machine and needs its CD. The disk keeps about 77 MB free, above the 60 MB MacBench's disk mixes need.
 
 Steps (Windows Python with `machfs`; `unar` from `%LOCALAPPDATA%\Programs\unar`; `rb-cli` in WSL):
 
-1. Unpack each archive with `unar -k visible -o <dir> <archive>` and gather `NEWOS755.hdv`, `Speedo402.img`, `Snooper 2.0.image`, `Norton Utilities CD.image` and the `MacBench® 3.0 ƒ` folder (with its `.rsrc` files) in one SRCDIR.
+1. Unpack each archive with `unar -k visible -o <dir> <archive>` and gather `NEWOS755.hdv`, `Speedo402.img`, `Snooper 2.0.image`, `Norton Utilities CD.image`, `Install Me First.image`, `Utilities Disk 2.image` and the `MacBench® 3.0 ƒ` folder (with its `.rsrc` files) in one SRCDIR.
 2. `python build_bench_hfv.py SRCDIR LC475_Bench.hfv` writes a 128 MB flat HFS volume.
 3. `rb-cli expand --size 128M --output LC475_Bench.hda LC475_Bench.hfv` clones it into an APM disk. machfs's B-trees fail `rb-cli fsck` (record lengths, index sibling links); the clone is clean.
 4. `rb-cli make-bootable LC475_Bench.hda` adds the bundled Apple SCSI driver and DDR.

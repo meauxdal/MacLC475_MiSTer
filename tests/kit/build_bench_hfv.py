@@ -12,8 +12,9 @@ unpack them first with unar (-k visible), as tests/kit/README.md shows.
 Usage: build_bench_hfv.py SRCDIR OUT.hfv
        build_bench_hfv.py fix-aliases DISK.hda   (after rb-cli expand)
   SRCDIR holds: NEWOS755.hdv, Speedo402.img, Snooper 2.0.image,
-  Norton Utilities CD.image and the unar output folder "MacBench® 3.0 ƒ"
-  (with its .rsrc AppleDouble files).
+  Norton Utilities CD.image, the Norton 3.1.3 floppies Install Me First.image
+  and Utilities Disk 2.image (DiskCopy 4.2), and the unar output folder
+  "MacBench® 3.0 ƒ" (with its .rsrc AppleDouble files).
 """
 
 import os
@@ -124,7 +125,7 @@ def import_unar_tree(path):
 
 README = """LC 475 BENCHMARK DISK
 
-Thank you for testing! This disk is a plain System 7.5.5 install plus four benchmark and diagnostic tools. The very same disk image runs on our FPGA LC 475 core, so please change as little as possible.
+Thank you for testing! This disk is a plain System 7.5.5 install plus five benchmark and diagnostic tools. The very same disk image runs on our FPGA LC 475 core, so please change as little as possible.
 
 BEFORE THE FIRST RUN
 1. Open Control Panels > Memory and set: Disk Cache 128K, Virtual Memory Off, 32-Bit Addressing On and RAM Disk Off (where shown). Restart.
@@ -133,7 +134,7 @@ BEFORE THE FIRST RUN
 
 THE TOOLS (aliases on the desktop, originals in the Benchmarks folder)
 - Speedometer 4.02: run the Performance Rating tests (CPU, Graphics, Disk, Math).
-- Norton System Info: run the benchmark and capture EVERY page of the results (overall, CPU, disk, video, ...).
+- Norton System Info 3.5.3 and 3.1.3: two versions with different benchmark scales. Run the benchmark in each and capture EVERY page of the results (overall, CPU, disk, video, ...).
 - MacBench 3.0: run the Main Tests suite. The CD-ROM tests are switched off (no MacBench CD), and on a 68LC040 (no FPU) the Floating Point test may refuse to run or crawl; both are expected.
 - Snooper 2.0: run its hardware tests and its benchmarks; save or capture the report.
 
@@ -343,6 +344,15 @@ def main():
     norton['Norton Utilities'] = reinit(nucd['Norton Utilities'])
     norton['Norton Tools'] = tools
     bench['Norton Utilities 3.5.3'] = norton
+    # 3.1.3 System Info only, from its floppy set (DiskCopy 4.2 images).
+    # It shares the 3.5.3 NUM Shared Libraries in Preferences; Symantec
+    # kept older 3.x apps working beside a newer install.
+    nu313_disk2 = read_vol(p('Utilities Disk 2.image'), 84, 1474560)
+    nu313_first = read_vol(p('Install Me First.image'), 84, 1474560)
+    nu313 = take(nu313_disk2, 'System Info')
+    nu313['Benchmark Results'] = reinit(
+        nu313_first['Install Files']['Benchmark Results'])
+    bench['Norton System Info 3.1.3'] = nu313
     prefs = vol['System Folder']['Preferences']
     nprefs = machfs.Folder()
     nprefs['NUM Shared Libraries'] = reinit(inst['NUM Shared Libraries'])
@@ -357,13 +367,14 @@ def main():
     desk['Read Me First'].x, desk['Read Me First'].y = 40, 20  # v, h
     targets = [
         ('Speedometer 4.02', bench['Speedometer 4.02']['Speedometer 4.02']),
-        ('Norton System Info', tools['System Info']),
+        ('Norton System Info 3.5.3', tools['System Info']),
+        ('Norton System Info 3.1.3', nu313['System Info']),
         ('Norton Utilities', norton['Norton Utilities']),
         ('MacBench 3.0', macbench['MacBench® 3.0']),
         ('Snooper 2.0', bench['Snooper 2.0']['Snooper 2.0']),
     ]
     for i, (name, target) in enumerate(targets):
-        desk[name] = alias_to(target, 20, 100 + 56 * i)
+        desk[name] = alias_to(target, 20 + 90 * (i // 4), 100 + 64 * (i % 4))
 
     img = bytearray(vol.write(size=VOL_SIZE, desktopdb=True, bootable=True))
     # Root is CNID 2. The Finder expects these two hidden.
