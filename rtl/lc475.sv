@@ -364,6 +364,7 @@ startup_probe startup (
 	.pc(cpu_instruction_pc), .ir(debug_status[63:48]),
 	.test_status(cpu_test_status), .error_status(startup_error_status), .flags(startup_flags)
 );
+wire cpu_rsto_n;                // RESET instruction: the I/O chips' reset
 wire [223:0] perf_rows;
 `ifdef CPU_AP68040
 cpu040 #(.AP040_HAS_FPU(AP040_HAS_FPU)) cpu (
@@ -406,7 +407,7 @@ wombat_cpu #(.AP040_HAS_FPU(AP040_HAS_FPU)) cpu (
 	.snoop_stb(snoop_stb),
 	.snoop_addr({5'd0, dma_beat_addr, 2'b00}),
 
-	.nresetout(),
+	.nresetout(cpu_rsto_n),
 	.nmi_ack_toggle(),
 	.cacr_out(),
 	.vbr_out(),
@@ -482,6 +483,7 @@ iosb #(.CDROM(CDROM), .SYS_CLK_HZ(CLK_HZ)) iosb (
 	.floppy_addr(floppy_addr), .floppy_wdata(floppy_wdata), .floppy_rdata(floppy_rdata),
 `endif
 	.nreset(nreset),
+	.cpu_rsto_n(cpu_rsto_n),
 	.cuda_power_reset_n(cuda_power_reset_n),
 	.cuda_host_reset_n(cuda_host_reset_n),
 	.cuda_reset_n(cuda_reset_n),

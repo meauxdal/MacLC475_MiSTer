@@ -31,6 +31,12 @@ module iosb
 (
 	input         clk,
 	input         nreset,
+	// The 68040's RSTO (RESET instruction), low for 512 bus clocks.  On the
+	// real board it resets the I/O chips but not Cuda, the memory controller
+	// or the disks.  NetBSD reboots by jumping to ROM+$90, whose RESET must
+	// put VIA1 back to inputs (Cuda's TIP/BYTEACK idle) and quiet the EASC
+	// and SCC, or the ROM hangs before the chime.
+	input         cpu_rsto_n,
 	input         cuda_power_reset_n,
 	input         cuda_host_reset_n,
 	output        cuda_reset_n,
@@ -140,6 +146,9 @@ wire       e_falling = e_pulse &&  ephase;
 reg        tick_60hz;
 wire       tick_pulse;
 
+// The I/O chips' reset: the machine's, or the CPU's RESET instruction.
+wire io_nreset = nreset && cpu_rsto_n;
+
 rate_enable #(.CLK_HZ(SYS_CLK_HZ), .RATE_HZ(1_566_720)) via_rate (
 	.clk(clk), .nreset(nreset), .ce(ce), .tick(e_pulse)
 );
@@ -208,7 +217,7 @@ via6522 via1 (
 	.rising    (e_rising),
 	.falling   (e_falling),
 	.timer_tick(e_falling),        // T1/T2 count at the 783 kHz E rate
-	.reset     (!nreset),
+	.reset     (!io_nreset),
 
 	.addr      (via1_addr),
 	.wen       (via1_wen),
@@ -812,7 +821,7 @@ wire [31:0] asc_rdata;
 
 easc #(.SYS_CLK_HZ(SYS_CLK_HZ)) easc (
 	.clk(clk),
-	.nreset(nreset),
+	.nreset(io_nreset),
 	.ce(ce),
 
 	.sel(asc_stb),
@@ -880,7 +889,7 @@ scc #(.SYS_CLK_HZ(SYS_CLK_HZ)) scc_inst
 	.cep       (scc_cep),
 	.cen       (scc_cen),
 	.rtxc_en   (1'b0),        // reserved in scc.v; the BRG is driven off clk
-	.reset_hw  (~nreset),
+	.reset_hw  (~io_nreset),
 	.cs        (scc_cs),
 	.we        (write),
 	.rs        (scc_rs),
