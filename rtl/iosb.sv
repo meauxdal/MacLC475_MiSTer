@@ -1197,11 +1197,22 @@ always @(posedge clk) begin
 end
 
 //----------------------------------------------------------------------------
-// 3-level autovector scheme: SCC=4, VIA2=2, VIA1=1
+// Autovector levels: SCC=4, VIA2=2, VIA1=1, Cuda NMI=7.
+//
+// A/UX interrupt mode: VIA1 PB6 (vAUXIntEnb) driven low as an output moves
+// VIA1 from level 1 to level 6. NetBSD/mac68k turns it on for every
+// MACH_CLASSQ machine (LC475, Q605) and installs via1_intr only on level 6;
+// with VIA1 left on level 1 its T1 interrupt hits intr_noint, is never
+// cleared, and the kernel hangs in mac68k_calibrate_delay. PB6 is an input
+// (DDRB = 0) after reset, so the Mac OS ROM keeps the classic levels.
+// Sound stays on VIA2 CB1; no level-5 source yet.
 //----------------------------------------------------------------------------
-assign ipl_n = !cuda_nmi_n ? 3'b000 :
-               scc_irq     ? 3'b011 :
-               via2_active ? 3'b101 :
-               via1_irq    ? 3'b110 : 3'b111;
+wire aux_mode = via1_pbt[6] && !via1_pbo[6];
+
+assign ipl_n = !cuda_nmi_n            ? 3'b000 :
+               aux_mode && via1_irq   ? 3'b001 :
+               scc_irq                ? 3'b011 :
+               via2_active            ? 3'b101 :
+               !aux_mode && via1_irq  ? 3'b110 : 3'b111;
 
 endmodule
