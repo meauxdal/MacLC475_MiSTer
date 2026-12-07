@@ -109,6 +109,7 @@ module iosb
 	input  [24:0] ps2_mouse,
 	output [63:0] debug_adb_mouse,
 	output [63:0] debug_adb_host,
+	output [31:0] debug_scc,        // se30_scc dbg: {accesses, ptr, /INT, MIE, IP, RR0 B}
 
 	// Unix seconds from the HPS to CUDA
 	input  [32:0] timestamp,
@@ -929,7 +930,7 @@ se30_scc scc_inst (
 	.b_rxd   (scc_rxd_b), .b_hski(1'b1),       .b_gpi(1'b0),
 	.a_txd   (scc_txd_int), .a_txd_en(), .a_hsko(scc_hsko_a),
 	.b_txd   (scc_txd_b),   .b_txd_en(), .b_hsko(),
-	.dbg     ()
+	.dbg     (debug_scc)
 );
 
 // write byte: highest enabled lane (VIA registers never span lanes)

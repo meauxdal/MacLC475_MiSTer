@@ -421,7 +421,7 @@ wombat_cpu #(.AP040_HAS_FPU(AP040_HAS_FPU)) cpu (
 	.perf_clear(perf_clear), .perf_freeze(perf_freeze), .perf_page(perf_page),
 	.perf_vram_ev(perf_vram_ev),
 	.perf_rows(perf_rows),
-	.perf_rd_idx(perf_rd_idx), .perf_rd_data(perf_rd_data)
+	.perf_rd_idx(perf_rd_idx), .perf_rd_data(perf_rd_cpu)
 );
 
 `ifdef CPU_AP68040
@@ -476,6 +476,20 @@ wire        iosb_fault;   // ack released a timed-out PDMA beat -> bus error
 wire dafb_vbl;
 
 wire [63:0] debug_adb_mouse, debug_adb_host;
+wire [31:0] debug_scc;
+
+// The NetBSD kernel-entry hang (2026-12-07): counters 58-59 (the VRAM read
+// waits, always 0 with VRAM_SDRAM) carry the SCC's state instead, snapshot
+// word 31 = perflog.py's c50 (the se30_scc dbg word) and c51 ($5CC0 in the
+// top half, then ipl_n), to show which source holds level 4.
+wire [31:0] perf_rd_cpu;
+`ifdef VRAM_SDRAM
+assign perf_rd_data = (perf_rd_idx == 9'd58) ? debug_scc :
+                      (perf_rd_idx == 9'd59) ? {16'h5CC0, 13'd0, ipl_n} :
+                                               perf_rd_cpu;
+`else
+assign perf_rd_data = perf_rd_cpu;
+`endif
 iosb #(.CDROM(CDROM), .SYS_CLK_HZ(CLK_HZ)) iosb (
 	.clk(clk),
 `ifdef SWIM2
@@ -535,6 +549,7 @@ iosb #(.CDROM(CDROM), .SYS_CLK_HZ(CLK_HZ)) iosb (
 	.ps2_key(ps2_key),
 	.ps2_mouse(ps2_mouse),
 	.debug_adb_mouse(debug_adb_mouse), .debug_adb_host(debug_adb_host),
+	.debug_scc(debug_scc),
 	.timestamp(timestamp),
 	.pram_h_we(pram_h_we),
 	.pram_h_addr(pram_h_addr),
