@@ -4,7 +4,7 @@
 //  Platform memory contract (see rtl/lc475.sv):
 //  one ack-based beat port with mem_memsel (0 RAM, 1 ROM, 2 VRAM) plus a
 //  registered 1-cycle video scanout port.  Here:
-//   - RAM (4-36 MB) lives in SDRAM; ROM (1 MB) lives in DDR3.
+//   - RAM (4-36 MB) lives in SDRAM; ROM (1, 4 or 8 MB) lives in DDR3.
 //     ROM writes are acknowledged and discarded.
 //   - VRAM is 1 MB in DDR3 (rtl/vram_ddr3.sv, from the lean Q800 DDR3
 //     branch): CPU beats through its read cache and write queue, the DAFB
@@ -498,9 +498,18 @@ pll pll
 wire rom_index = (ioctl_index[5:0] == 0);
 reg  rom_loaded = 0;
 reg  dl_d = 0;
+// The ROM image's size as a mirror mask over byte address bits 22:4: the OR
+// of every upload address is the size rounded up to a power of two, less
+// one.  A 1 MB ROM mirrors across the $4xxxxxxx window as before; a 4 or
+// 8 MB UniversalROM image (the base ROM with a ROM disk at +1 MB) is seen
+// whole.  Bytes past 8 MB are dropped.
+reg [22:4] rom_mask = 19'h0FFFF;
 always @(posedge clk_sys) begin
 	dl_d <= ioctl_download;
 	if (dl_d && !ioctl_download && rom_index) rom_loaded <= 1;
+	if (ioctl_download && rom_index)
+		rom_mask <= (dl_d ? rom_mask : 19'd0) |
+		            ((ioctl_wr && ioctl_addr[26:23] == 4'd0) ? ioctl_addr[22:4] : 19'd0);
 end
 
 // ... and, at core start, until the PRAM image has been loaded (below)
@@ -1535,7 +1544,7 @@ reg        ddr_wait_data;                  // read issued, awaiting DOUT_READY
 // here (lc475 bus_rom_match) -- the I-cache's fill of a ROM line is one
 // DDR3 round trip instead of four.  ROM changes only by a boot0.rom download.
 reg [127:0] rom_line;                      // longword 0 in [127:96]
-reg  [19:4] rom_line_tag;
+reg  [22:4] rom_line_tag;                  // as the CPU addressed it, unmasked
 reg         rom_line_valid = 1'b0;
 reg   [1:0] ddr_rd_word;
 reg         ddr_rd_beat1;                  // the line's first 64-bit beat is in
@@ -1650,7 +1659,7 @@ wire        rom_cache_hit;
 wire [127:0] rom_cache_data;
 `endif
 reg         rom_cache_fill_we = 1'b0;
-reg  [19:4] rom_cache_fill_addr = 16'd0;
+reg  [22:4] rom_cache_fill_addr = 19'd0;
 reg [127:0] rom_cache_fill_data = 128'd0;
 reg         rom_cache_checking = 1'b0;
 reg         rom_ddr_pend = 1'b0;
@@ -1660,7 +1669,7 @@ rom_cache_128k rom_cache (
 	.clk(clk_sys),
 	.rst(reset),
 	.lookup_req(mem_req && mem_is_rom && !mem_write),
-	.lookup_addr(mem_addr[19:4]),
+	.lookup_addr(mem_addr[22:4]),
 	.lookup_hit(rom_cache_hit),
 	.lookup_data(rom_cache_data),
 	.fill_we(rom_cache_fill_we),
@@ -1684,7 +1693,7 @@ always @(posedge clk_sys) begin
 		rom_cache_checking <= 0;
 		if (rom_cache_hit) begin
 			rom_line       <= rom_cache_data;
-			rom_line_tag   <= mem_addr[19:4];
+			rom_line_tag   <= mem_addr[22:4];
 			rom_line_valid <= 1;
 			case (mem_addr[3:2])
 				2'd0: mem_rdata_r <= rom_cache_data[127:96];
@@ -1765,23 +1774,27 @@ always @(posedge clk_sys) begin
 			// file bytes are big-endian in the 32-bit lane: swap the
 			// little-endian ioctl halfword and replicate across lanes,
 			// steering with BE
-			ddram_addr     <= DDR_ROM_BASE | {10'd0, ioctl_a[19:3]};
+			// (up to 8 MB; bytes past it are acknowledged and dropped)
+			ddram_addr     <= DDR_ROM_BASE | {9'd0, ioctl_a[22:3]};
 			ddram_din      <= {4{{ioctl_d[7:0], ioctl_d[15:8]}}};
 			ddram_be       <= ioctl_a[1] ? (ioctl_a[2] ? 8'h30 : 8'h03)
 			                             : (ioctl_a[2] ? 8'hC0 : 8'h0C);
 			ddram_burstcnt <= 8'd1;
-			ddram_we       <= 1;
+			ddram_we       <= (ioctl_a[26:23] == 4'd0);
 			ioctl_pend     <= 0;
 			ioctl_wait     <= 0;
 		end
 		else if (rom_ddr_pend) begin
-			ddram_addr     <= DDR_ROM_BASE | {12'd0, mem_addr[19:4], 1'b0};
+			// the image mirrors at its own size (rom_mask); the line tag and
+			// the ROM cache keep the unmasked address, so a mirror is just
+			// another line holding the same bytes
+			ddram_addr     <= DDR_ROM_BASE | {9'd0, mem_addr[22:4] & rom_mask, 1'b0};
 			ddram_burstcnt <= 8'd2;
 			ddram_rd       <= 1;
 			ddr_rd_word    <= mem_addr[3:2];
 			ddr_rd_beat1   <= 0;
 			rom_line_valid <= 0;
-			rom_line_tag   <= mem_addr[19:4];
+			rom_line_tag   <= mem_addr[22:4];
 			ddr_wait_data  <= 1;
 			rom_ddr_pend   <= 0;
 		end

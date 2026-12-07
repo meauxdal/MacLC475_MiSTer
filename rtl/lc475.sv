@@ -5,7 +5,7 @@
 //  Physical map:
 //    $00000000-$3FFFFFFF  MEMCjr RAM banks; absent banks read zero. While the
 //                         reset overlay holds, the low 4 MB reads ROM.
-//    $40000000-$4FFFFFFF  ROM, 1 MB image mirrored; writes ignored; the
+//    $40000000-$4FFFFFFF  ROM, 1/4/8 MB image mirrored; writes ignored; the
 //                         first read here clears the overlay.
 //    $50000000-$5FFFFFFF  PrimeTime I/O and MEMCjr registers.
 //    $F9000000-$F91FFFFF  DAFB VRAM (1 MB mirrored across the window).
@@ -91,7 +91,7 @@ module lc475
 	input      [26:4] mem_line_pending_tag,
 	// the ROM's retained line: the last ROM line read from DDR3 (2026-09-26)
 	input             mem_rom_line_valid,
-	input      [19:4] mem_rom_line_tag,
+	input      [22:4] mem_rom_line_tag,
 	input     [127:0] mem_rom_line_data,
 
 	// video: DAFB scanout (VRAM fetch port + VGA)
@@ -797,7 +797,7 @@ wire bus_rom_eligible = (svc == S_IDLE) && !walker_pend && !cpu_berr &&
 	                    (bus_size == 2'd2) && (bus_addr[1:0] == 2'b00) &&
 	                    (decode(bus_addr[31:2]) == 3'd1);
 wire bus_rom_match = bus_rom_eligible && mem_rom_line_valid &&
-	                 (bus_addr[19:4] == mem_rom_line_tag);
+	                 (bus_addr[22:4] == mem_rom_line_tag);
 wire bus_rom_first = bus_rom_eligible && !bus_rom_match;
 wire [31:0] bus_rom_data = (bus_addr[3:2] == 2'd0) ? mem_rom_line_data[127:96] :
 	                       (bus_addr[3:2] == 2'd1) ? mem_rom_line_data[95:64]  :
@@ -826,7 +826,7 @@ wire bus_burst_next = bus_line_more && bus_req && !bus_write && (bus_line_ack_x 
 wire bus_next_ram = bus_burst_next && (decode(bus_addr[31:2]) == 3'd0) &&
 	                line_valid_sw && (bus_ram[24:2] == mem_line_tag);
 wire bus_next_rom = bus_burst_next && (decode(bus_addr[31:2]) == 3'd1) &&
-	                mem_rom_line_valid && (bus_addr[19:4] == mem_rom_line_tag);
+	                mem_rom_line_valid && (bus_addr[22:4] == mem_rom_line_tag);
 // VRAM: a MOVE16 source line read whose beat was a fast hit in vram_ddr3's
 // line cache looks its next longword up there in the acknowledge clock
 // (mem_vram_fast_addr steps on below), so the beats go one a clock instead

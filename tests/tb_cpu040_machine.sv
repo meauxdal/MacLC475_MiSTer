@@ -28,7 +28,7 @@ wire [31:0] mem_rdata = mem_memsel == 2 ? vram_q : ram_rdata;
 `endif
 reg line_valid = 0, rom_line_valid = 0;
 reg [26:4] line_tag = 0;
-reg [19:4] rom_line_tag = 0;
+reg [22:4] rom_line_tag = 0;
 reg [127:0] line_data = 0, rom_line_data = 0;
 reg retain = 0, room = 1;
 reg [7:0] rom [0:65535];
@@ -258,7 +258,7 @@ always @(posedge clk) begin
                     ram_rdata <= read32(mem_memsel == 1, {mem_addr, 2'b00});
                     if (mem_memsel == 1) begin
                         rom_line_valid <= retain;
-                        rom_line_tag <= mem_addr[19:4];
+                        rom_line_tag <= mem_addr[22:4];
                         for (integer i = 0; i < 4; i++)
                             rom_line_data[127-i*32 -: 32] <= read32(1, {mem_addr[31:4],4'd0} + i*4);
                     end
