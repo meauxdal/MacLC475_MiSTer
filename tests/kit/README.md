@@ -1,0 +1,33 @@
+# Real LC 475 test kit: packaging
+
+What we send the tester (plan in [docs/REAL_HW_TEST_KIT.md](../../docs/REAL_HW_TEST_KIT.md)). The tester has an AztecMonster CF adapter, so both disks ship as raw APM `.hda` images they `dd` to the card.
+
+| Kit file | Made from |
+|---|---|
+| `0_READ_ME_FIRST.txt` | [TESTER_PROCEDURE.txt](TESTER_PROCEDURE.txt) |
+| `1_LC475_Benchmarks_755.hda` | [build_bench_hfv.py](build_bench_hfv.py), below |
+| `2_LC475_PreBoot_Tests.hda` | the clean `build_allinone_hda.sh` output (`~/sst-work/lc475-allinone.hda` in WSL), never a copy that has already run: those carry results |
+| `_for_us/2_LC475_PreBoot_Tests.manifest.json` | its manifest, for splitting the returned results (not for the tester) |
+
+The assembled kit lives in `D:\MiSTer\Macintosh\97 Hardfiles\LC475 Test Kit`. Update the SHA-256 lines in TESTER_PROCEDURE.txt after any rebuild.
+
+## Benchmark disk
+
+System 7.5.5 (the clean Universal install `NEWOS755.hdv`) plus Speedometer 4.02, Norton Utilities 3.5.3, MacBench 4.0 and Snooper 2.0 in a `Benchmarks` folder, aliases to each on the desktop, and a SimpleText "Read Me First" (its text is in the script). Sources, all from `D:\MiSTer\Macintosh`:
+
+- `04 SSW & Mac OS\Clean OS Hardfiles and Folders\NEWOS755.hdv`
+- `02 Applications\Speedometer\Speedo402.sit` (holds the raw HFS `Speedo402.img`)
+- `02 Applications\Snooper_2.0.image_.sit` (holds a DiskCopy 4.2 `Snooper 2.0.image`)
+- `88 Collections\...\Norton Utilities 3.5 CD\Norton Utilities CD.img.sit.hqx`: the CD carries the 3.5.3 apps as loose files under `Install Files`, so no installer run is needed. The `Norton Utilities 3.5.3.sea` floppy set is ShrinkWrap-compressed installer disks and is not used.
+- `02 Applications\MacBench\mb40.sea_.bin`
+
+Steps (Windows Python with `machfs`; `unar` from `%LOCALAPPDATA%\Programs\unar`; `rb-cli` in WSL):
+
+1. Unpack each archive with `unar -k visible -o <dir> <archive>` and gather `NEWOS755.hdv`, `Speedo402.img`, `Snooper 2.0.image`, `Norton Utilities CD.image` and the `MacBench® 4.0 ƒ` folder (with its `.rsrc` files) in one SRCDIR.
+2. `python build_bench_hfv.py SRCDIR LC475_Bench.hfv` writes a 128 MB flat HFS volume.
+3. `rb-cli expand --size 128M --output LC475_Bench.hda LC475_Bench.hfv` clones it into an APM disk. machfs's B-trees fail `rb-cli fsck` (record lengths, index sibling links); the clone is clean.
+4. `rb-cli make-bootable LC475_Bench.hda` adds the bundled Apple SCSI driver and DDR.
+5. `python build_bench_hfv.py fix-aliases LC475_Bench.hda`: the clone renumbers every CNID, so this re-points each alias (ours and the system's own) at its target's new CNID, parent and dates, found by the absolute path inside the alias. It is idempotent.
+6. `rb-cli fsck LC475_Bench.hda@1` should report no errors.
+
+machfs writes folder Finder info as zeros, so the script sets the invisible flag on `Desktop Folder` and `Trash` itself. It also clears every file's "inited" flag so the Finder registers each bundle in the fresh Desktop DB.

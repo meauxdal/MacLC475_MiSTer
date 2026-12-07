@@ -1,0 +1,51 @@
+LC 475 TEST KIT: PROCEDURE
+
+Thank you for running these! Two disk images, one run of each per machine. Nothing here changes your Mac: both disks only write to themselves (the CF card), never to PRAM or anything else.
+
+THE IMAGES
+1_LC475_Benchmarks_755.hda (128 MB): System 7.5.5 with Speedometer 4.02, Norton Utilities 3.5.3 (System Info), MacBench 4.0 and Snooper 2.0.
+2_LC475_PreBoot_Tests.hda (40 MB): our own tests. It boots straight into a test program, no Mac OS. It probes the CPU, timing, and the LC 475's own hardware, and saves the results inside the image.
+
+SHA-256, to check the download:
+1_LC475_Benchmarks_755.hda  1e4d76b5382356bcd42e0d900f98971486651fc57d40871791fbb3b4cc9b1507
+2_LC475_PreBoot_Tests.hda   dace7645d93148ec246a5f2c813f61d4ac42cd8a9baaf46f0bb70206b605ff44
+
+WRITING AN IMAGE TO THE CF CARD
+Write the .hda raw to the whole card (not to a partition), exactly like a .img. Everything on the card is replaced.
+- Linux: sudo dd if=1_LC475_Benchmarks_755.hda of=/dev/sdX bs=1M conv=fsync
+- macOS: sudo dd if=1_LC475_Benchmarks_755.hda of=/dev/rdiskN bs=1m
+- Windows: Win32 Disk Imager or balenaEtcher (rename .hda to .img if the tool insists).
+Two CF cards make life easier (one per image), but one card rewritten in between works too.
+
+ORDER (per machine)
+Run the benchmark disk first. Part of its setup (256 colors) is stored in PRAM, and the pre-boot tests need it to draw their screen.
+
+PART 1: BENCHMARK DISK
+1. Write 1_LC475_Benchmarks_755.hda to the card, fit it, power on. Mac OS 7.5.5 boots.
+2. Open "Read Me First" on the desktop and follow it: Memory and Monitors settings, then each tool three times, saving screenshots (Command-Shift-3) and reports onto the disk.
+3. Shut Down. Read the image back from the card (first 129 MB is enough):
+   Linux/macOS: sudo dd if=/dev/sdX of=unitA_bench.hda bs=1M count=129   (macOS: bs=1m)
+   Windows: Win32 Disk Imager "Read" (the whole card is fine too, just bigger).
+
+PART 2: PRE-BOOT TESTS
+1. Write a FRESH copy of 2_LC475_PreBoot_Tests.hda to the card (fresh for every machine, so results never mix). Fit it, power on.
+2. A few lines of letters and hex numbers appear at the top left first. Please note the value after "C": it should be F3859CC5. Then the tests run on their own, each one painting its progress. Between tests the screen clears and the next one starts; a screen saying "DONE" or "Power off" in the middle is normal, keep waiting.
+3. The run is finished when the screen shows "HW BENCH DONE" and then "Power off and extract /Results.jsonl", and nothing changes for a minute. It takes a few minutes. Then power off.
+4. If the screen stops changing for more than 10 minutes before that, photograph the screen (the top line shows what was being tested), then power off and carry on.
+5. Read the image back (first 40 MB):
+   sudo dd if=/dev/sdX of=unitA_preboot.hda bs=1M count=40   (macOS: bs=1m)
+
+PHOTOS (per machine)
+- The CPU chip's top marking (all lines, readable), with the heat sink off if that is easy. The mask-set code matters to us.
+- RAM SIMMs and the VRAM SIMM, labels readable.
+- The logic board part number (820-xxxx) and any revision sticker.
+
+A FEW ANSWERS (per machine)
+- Which unit (label it A, B, C ... and use that letter in the file names).
+- CPU: stock 68LC040, or a full 68040 / upgrade card? Clock speed if not stock 25 MHz.
+- Total RAM and the SIMM sizes. VRAM: 512 KB or 1 MB.
+- Monitor model and the resolution it ran at.
+- Anything in the PDS slot, and any other modifications (recap, battery, PSU).
+
+WHAT TO SEND BACK (per machine)
+unitX_bench.hda, unitX_preboot.hda, the photos and the answers. A zip of everything is perfect.

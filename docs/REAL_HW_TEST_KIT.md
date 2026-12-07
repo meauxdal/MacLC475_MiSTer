@@ -1,6 +1,6 @@
 # Real LC 475 test kit (plan)
 
-A tester has several real Macintosh LC 475s and will run tests for us. This plan says what we send them, what we want back, and how each result feeds the core. Status: plan only, nothing built yet.
+A tester has several real Macintosh LC 475s and will run tests for us. This plan says what we send them, what we want back, and how each result feeds the core. Status: first kit assembled (pre-boot disk plus a benchmark disk with four tools); see [tests/kit/README.md](../tests/kit/README.md) for how it is built and [the tester procedure](../tests/kit/TESTER_PROCEDURE.txt).
 
 ## Principles
 
@@ -109,11 +109,11 @@ Licensing is not a concern: abandonware on a private image for a single tester. 
 2. Timing suite: port the `tests/timing` kernels and add the memory, VRAM, I/O and latency kernels; run on the core.
 3. FPU suites: CPU detection and the LC040 trap-recording mode.
 4. LC 475 hardware suite: address map, register values, video, sound, Cuda, SCSI, floppy. First part done (`supervisor_bench/hw_bench_main.c`, last suite of the all-in-one disk): identity with Gestalt and PRAM, register dumps, I/O page walk, VRAM size and mirroring, tick and VBL rates, and a whole-space address map. Still to do: sound FIFO timing, SCSI phase timing and throughput, floppy read/write, Cuda latency, and finer boundary walks.
-5. Build the all-in-one pre-boot HDA and the kit HDA; run both on the current core exactly as the tester will (the dress rehearsal).
-6. Write the one-page procedure; send the kit.
+5. Build the all-in-one pre-boot HDA and the kit HDA; run both on the current core exactly as the tester will (the dress rehearsal). Pre-boot HDA done and rehearsed on A65; benchmark HDA built (`tests/kit`), not yet booted on the core.
+6. Write the one-page procedure; send the kit. Procedure written (`tests/kit/TESTER_PROCEDURE.txt`).
 7. Diff returned results against the core; file each difference as a core issue or a recorded unit-to-unit difference.
 
 ## Still unknown
 
-- What storage the tester has (raw images versus `.sit` and floppy images). We'll find out when the kit is ready.
+- Storage: answered. The tester has an AztecMonster CF adapter and writes our raw `.hda` images to the card with `dd`. The first kit's benchmark disk holds only Speedometer 4.02, Norton Utilities 3.5.3, MacBench 4.0 and Snooper 2.0; the other tools above are for a later kit.
 - Whether any unit has a full 68040. Expect at least one stock 68LC040; the FPU tests detect the CPU and adapt either way.
