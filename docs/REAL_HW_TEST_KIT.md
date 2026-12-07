@@ -115,5 +115,5 @@ Licensing is not a concern: abandonware on a private image for a single tester. 
 
 ## Still unknown
 
-- Storage: answered. The tester has an AztecMonster CF adapter and writes our raw `.hda` images to the card with `dd`. The first kit's benchmark disk holds only Speedometer 4.02, Norton Utilities 3.5.3, MacBench 4.0 and Snooper 2.0; the other tools above are for a later kit.
+- Storage: answered. The tester has an AztecMonster CF adapter and writes our raw `.hda` images to the card with `dd`. The first kit's benchmark disk holds only Speedometer 4.02, Norton Utilities 3.5.3, MacBench 3.0 and Snooper 2.0; the other tools above are for a later kit.
 - Whether any unit has a full 68040. Expect at least one stock 68LC040; the FPU tests detect the CPU and adapt either way.

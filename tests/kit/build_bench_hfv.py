@@ -12,7 +12,7 @@ unpack them first with unar (-k visible), as tests/kit/README.md shows.
 Usage: build_bench_hfv.py SRCDIR OUT.hfv
        build_bench_hfv.py fix-aliases DISK.hda   (after rb-cli expand)
   SRCDIR holds: NEWOS755.hdv, Speedo402.img, Snooper 2.0.image,
-  Norton Utilities CD.image and the unar output folder "MacBench® 4.0 ƒ"
+  Norton Utilities CD.image and the unar output folder "MacBench® 3.0 ƒ"
   (with its .rsrc AppleDouble files).
 """
 
@@ -134,7 +134,7 @@ BEFORE THE FIRST RUN
 THE TOOLS (aliases on the desktop, originals in the Benchmarks folder)
 - Speedometer 4.02: run the Performance Rating tests (CPU, Graphics, Disk, Math).
 - Norton System Info: run the benchmark and capture EVERY page of the results (overall, CPU, disk, video, ...).
-- MacBench 4.0: run the main test suites. On a 68LC040 (no FPU) the floating point tests will refuse to run; that is expected.
+- MacBench 3.0: run the Main Tests suite. The CD-ROM tests are switched off (no MacBench CD), and on a 68LC040 (no FPU) the Floating Point test may refuse to run or crawl; both are expected.
 - Snooper 2.0: run its hardware tests and its benchmarks; save or capture the report.
 
 Run each benchmark three times, with a restart in between.
@@ -326,7 +326,7 @@ def main():
     speedo = read_vol(p('Speedo402.img'))
     snoop = read_vol(p('Snooper 2.0.image'), 84, 819200)  # DiskCopy 4.2
     nucd = read_vol(p('Norton Utilities CD.image'), 9 * 512)
-    macbench = import_unar_tree(p('MacBench® 4.0 ƒ'))
+    macbench = import_unar_tree(p('MacBench® 3.0 ƒ'))
 
     bench = machfs.Folder()
     bench['Speedometer 4.02'] = take(speedo, 'Speedometer 4.02',
@@ -348,7 +348,7 @@ def main():
     nprefs['NUM Shared Libraries'] = reinit(inst['NUM Shared Libraries'])
     prefs['Norton Utilities Preferences'] = nprefs
 
-    mb_name = 'MacBench® 4.0 ƒ'
+    mb_name = 'MacBench® 3.0 ƒ'
     bench[mb_name] = macbench
     vol['Benchmarks'] = bench
 
@@ -359,7 +359,7 @@ def main():
         ('Speedometer 4.02', bench['Speedometer 4.02']['Speedometer 4.02']),
         ('Norton System Info', tools['System Info']),
         ('Norton Utilities', norton['Norton Utilities']),
-        ('MacBench 4.0', macbench['MacBench® 4.0']),
+        ('MacBench 3.0', macbench['MacBench® 3.0']),
         ('Snooper 2.0', bench['Snooper 2.0']['Snooper 2.0']),
     ]
     for i, (name, target) in enumerate(targets):

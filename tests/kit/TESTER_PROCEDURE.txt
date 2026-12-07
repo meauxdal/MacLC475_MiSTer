@@ -3,11 +3,11 @@ LC 475 TEST KIT: PROCEDURE
 Thank you for running these! Two disk images, one run of each per machine. Nothing here changes your Mac: both disks only write to themselves (the CF card), never to PRAM or anything else.
 
 THE IMAGES
-1_LC475_Benchmarks_755.hda (128 MB): System 7.5.5 with Speedometer 4.02, Norton Utilities 3.5.3 (System Info), MacBench 4.0 and Snooper 2.0.
+1_LC475_Benchmarks_755.hda (128 MB): System 7.5.5 with Speedometer 4.02, Norton Utilities 3.5.3 (System Info), MacBench 3.0 and Snooper 2.0.
 2_LC475_PreBoot_Tests.hda (40 MB): our own tests. It boots straight into a test program, no Mac OS. It probes the CPU, timing, and the LC 475's own hardware, and saves the results inside the image.
 
 SHA-256, to check the download:
-1_LC475_Benchmarks_755.hda  1e4d76b5382356bcd42e0d900f98971486651fc57d40871791fbb3b4cc9b1507
+1_LC475_Benchmarks_755.hda  bc156bae9fe2f3ab96bf90315ea1803db3b4bfd41d6b465d4707bf2f51bbbc24
 2_LC475_PreBoot_Tests.hda   dace7645d93148ec246a5f2c813f61d4ac42cd8a9baaf46f0bb70206b605ff44
 
 WRITING AN IMAGE TO THE CF CARD
