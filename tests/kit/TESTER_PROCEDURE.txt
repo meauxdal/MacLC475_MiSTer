@@ -41,11 +41,19 @@ PHOTOS (per machine)
 - The logic board part number (820-xxxx) and any revision sticker.
 
 A FEW ANSWERS (per machine)
-- Which unit (label it A, B, C ... and use that letter in the file names).
+- Which unit (label it A, B, C ... and use that letter in the file names), and the name on the case badge (LC 475, Performa 475/476, Quadra 605).
 - CPU: stock 68LC040, or a full 68040 / upgrade card? Clock speed if not stock 25 MHz.
 - Total RAM and the SIMM sizes. VRAM: 512 KB or 1 MB.
-- Monitor model and the resolution it ran at.
-- Anything in the PDS slot, and any other modifications (recap, battery, PSU).
+- Monitor model, how it is connected (direct, or through an adapter or a VGA dongle with switches, and its settings), and the resolution it ran at.
+- Anything in the PDS slot or the ROM SIMM slot, and any other modifications (recap, battery, PSU).
+- Is the PRAM battery fresh, dead or missing?
+- Did the machine have any known faults before testing (no chime, odd colors, crashes, flaky floppy or sound)?
+- Value after "C" on the pre-boot screen, and roughly how long the pre-boot run took to reach "HW BENCH DONE".
+- Anything that looked or sounded different between the two disks or between your machines.
+
+ONCE FOR THE WHOLE KIT
+- AztecMonster model and firmware, and the CF card brand, model and size (the disk benchmarks measure these as much as the Mac).
+- Any step that was unclear or did not work as written.
 
 WHAT TO SEND BACK (per machine)
 unitX_bench.hda, unitX_preboot.hda, the photos and the answers. A zip of everything is perfect.
