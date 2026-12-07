@@ -18,7 +18,7 @@ try {
         rtl/ncr53c96.sv rtl/cd_audio.sv rtl/rate_enable.sv rtl/iosb.sv rtl/via6522.sv `
         rtl/cuda/m68hc05_core.sv rtl/cuda/m68hc05_alu.sv rtl/cuda/cuda_mcu.sv `
         rtl/cuda/cuda_board.sv rtl/se30_adb_dev.v rtl/adb_device.sv rtl/easc.sv `
-        rtl/scc.v rtl/uart/rxuart.v rtl/uart/txuart.v rtl/dpram.v *> local/tests/swim2_platform_preprocess.log
+        rtl/se30_scc.v rtl/se30_scc_chan.v rtl/uart/rxuart.v rtl/uart/txuart.v rtl/dpram.v *> local/tests/swim2_platform_preprocess.log
     if (!(Test-Path $raw)) { throw 'SWIM II platform preprocessing failed' }
     & $Python tests/support/modelsim_declarations.py $raw $ordered
     if ($LASTEXITCODE) { throw 'SWIM II platform declaration ordering failed' }

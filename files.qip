@@ -26,7 +26,8 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/ncr53c96.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/cd_audio.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sonic_mbx.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/scsi_cache.sv
-set_global_assignment -name VERILOG_FILE rtl/scc.v
+set_global_assignment -name VERILOG_FILE rtl/se30_scc.v
+set_global_assignment -name VERILOG_FILE rtl/se30_scc_chan.v
 set_global_assignment -name VERILOG_FILE rtl/uart/txuart.v
 set_global_assignment -name VERILOG_FILE rtl/uart/rxuart.v
 set_global_assignment -name VERILOG_FILE rtl/dpram.v
