@@ -108,7 +108,7 @@ Licensing is not a concern: abandonware on a private image for a single tester. 
 1. Find the source that built the Q800 kits and bring it into this repo (`tests/singlestep/`).
 2. Timing suite: port the `tests/timing` kernels and add the memory, VRAM, I/O and latency kernels; run on the core.
 3. FPU suites: CPU detection and the LC040 trap-recording mode.
-4. LC 475 hardware suite: address map, register values, video, sound, Cuda, SCSI, floppy.
+4. LC 475 hardware suite: address map, register values, video, sound, Cuda, SCSI, floppy. First part done (`supervisor_bench/hw_bench_main.c`, last suite of the all-in-one disk): identity with Gestalt and PRAM, register dumps, I/O page walk, VRAM size and mirroring, tick and VBL rates, and a whole-space address map. Still to do: sound FIFO timing, SCSI phase timing and throughput, floppy read/write, Cuda latency, and finer boundary walks.
 5. Build the all-in-one pre-boot HDA and the kit HDA; run both on the current core exactly as the tester will (the dress rehearsal).
 6. Write the one-page procedure; send the kit.
 7. Diff returned results against the core; file each difference as a core issue or a recorded unit-to-unit difference.

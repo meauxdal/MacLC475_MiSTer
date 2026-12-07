@@ -155,6 +155,31 @@ TIMING_OBJS := $(BUILD)/payload_entry_cpu.o \
 $(BUILD)/payload_timing_scsi.elf: $(TIMING_OBJS) $(PAYLOAD_LD)
 	$(LD) $(LDFLAGS) -T $(PAYLOAD_LD) -o $@ $(TIMING_OBJS)
 
+# ---------- LC 475 hardware probe payload ----------
+# Recovery without the ScrnBase DOT writes: the probes make $40-$7F
+# physical, where the logical ScrnBase would land in I/O space.
+hw:          $(BUILD)/boot_stub_patch.bin $(BUILD)/payload_hw_scsi.bin
+.PHONY: hw
+$(BUILD)/recovery_nodot.o: $(COMMON_RUNTIME)/recovery.s | $(BUILD)
+	$(AS) $(ASFLAGS) --defsym NO_SCRNBASE_DOT=1 -o $@ $<
+$(BUILD)/hw_bench_main.o: hw_bench_main.c $(COMMON_RUNTIME)/exc_frame.h | $(BUILD)
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(BUILD)/hw_probe.o: hw_probe.s | $(BUILD)
+	$(AS) $(ASFLAGS) -o $@ $<
+HW_OBJS := $(BUILD)/payload_entry_cpu.o \
+           $(BUILD)/variant_cpu_scsi.o \
+           $(BUILD)/hw_bench_main.o \
+           $(BUILD)/hw_probe.o \
+           $(BUILD)/jsonl_writer.o \
+           $(BUILD)/freestanding.o \
+           $(BUILD)/eject.o \
+           $(BUILD)/font_ascii.o \
+           $(BUILD)/recovery_nodot.o \
+           $(BUILD)/fline_shim.o \
+           $(BUILD)/fline_shim_report.o
+$(BUILD)/payload_hw_scsi.elf: $(HW_OBJS) $(PAYLOAD_LD)
+	$(LD) $(LDFLAGS) -T $(PAYLOAD_LD) -o $@ $(HW_OBJS)
+
 # ---------- CPU+FPU integration payloads (full corpus + FSAVE/FRESTORE) ----------
 CPU_FPU_COMMON_OBJS := $(BUILD)/payload_entry_cpu.o \
                  $(BUILD)/variant_cpu_scsi.o \

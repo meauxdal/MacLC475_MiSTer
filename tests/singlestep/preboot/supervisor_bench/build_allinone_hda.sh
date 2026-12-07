@@ -1,7 +1,9 @@
 #!/bin/bash
 # build_allinone_hda.sh -- one SCSI-bootable .hda that chains EVERY suite:
-#   cpu -> fpu -> saverestore -> mmu_full -> integration (last: both
-#   emulators die in its corpus tail, so it must not block the chain).
+#   cpu -> fpu -> saverestore -> mmu_full -> timing -> integration -> hw
+#   (both emulators die in integration's corpus tail; hw comes after it
+#   because its address walk is the one step that could hang a real
+#   machine, so it must not cost any other suite's results).
 # Each payload's DONE point jumps to a stub at $7C000 that _Reads the
 # next payload over $40000 (the boot block's own load step, repeated).
 # All suites append into ONE 1 MB /Results.jsonl at fixed per-suite
@@ -26,26 +28,27 @@ IMG="${OUT}@1"
 
 # Suite order is load-bearing: emulators validate suites 1-4 fully and
 # suite 5 only to ~row 972 (test-blockers finding 23).
-SUITES=(cpu fpu saverestore mmu_full timing integration)
+SUITES=(cpu fpu saverestore mmu_full timing integration hw)
 PAYLOADS=("$BUILD/payload_cpu_scsi.bin"
           "$BUILD/payload_fpu_scsi.bin"
           "$BUILD/payload_cpu_fpu_save_restore_scsi.bin"
           "$BUILD/payload_mmu_full_scsi.bin"
           "$BUILD/payload_timing_scsi.bin"
-          "$BUILD/payload_cpu_fpu_scsi.bin")
-FILES=(/Payload /Payload2 /Payload3 /Payload4 /Payload5 /Payload6)
+          "$BUILD/payload_cpu_fpu_scsi.bin"
+          "$BUILD/payload_hw_scsi.bin")
+FILES=(/Payload /Payload2 /Payload3 /Payload4 /Payload5 /Payload6 /Payload7)
 # Region sizes: measured single-suite outputs + headroom (cpu 205K,
-# fpu 136K, sr 1K, mmu-full 25K, integration 157K). max_bytes = region
-# minus one writer batch (16K; mmu-full batches 48K), because the last
-# flush writes a whole zero-padded batch.
-REGION_SIZES=(262144 180224 32768 98304 131072 262144)
-BATCH_SIZES=(16384 16384 16384 49152 16384 16384)
+# fpu 136K, sr 1K, mmu-full 25K, integration 157K; hw takes the last
+# 80K). max_bytes = region minus one writer batch (16K; mmu-full
+# batches 48K), because the last flush writes a whole zero-padded batch.
+REGION_SIZES=(262144 180224 32768 98304 131072 262144 81920)
+BATCH_SIZES=(16384 16384 16384 49152 16384 16384 16384)
 
 [[ -x "$RB" ]]       || { echo "rb-cli not found at $RB"; exit 1; }
 [[ -f "$TEMPLATE" ]] || { echo "missing template $TEMPLATE"; exit 1; }
 command -v jq >/dev/null || { echo "jq required"; exit 1; }
 
-make cpu fpu cpu_fpu_save_restore mmu_full timing cpu_fpu EXTRA_ASFLAGS="${EXTRA_ASFLAGS:-}"
+make cpu fpu cpu_fpu_save_restore mmu_full timing cpu_fpu hw EXTRA_ASFLAGS="${EXTRA_ASFLAGS:-}"
 [[ -f "$BOOT" ]] || { echo "missing $BOOT"; exit 1; }
 for p in "${PAYLOADS[@]}"; do [[ -f "$p" ]] || { echo "missing $p"; exit 1; }; done
 for p in "${PAYLOADS[@]}"; do
