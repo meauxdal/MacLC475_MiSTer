@@ -15,3 +15,9 @@ Scored against the real Quadra 800 (`results/allinone/*_hardware_quadra800_2026-
 - integration: 1328 rows, all format $4; 80 rows with a memory operand carry a nonzero EA and a 6-byte instruction. saverestore: 8 rows, format $4 (FSAVE/FRESTORE: 2-byte instruction, EA set).
 - cpu: frames by format as the 68040 defines them: $0 for illegal and TRAP #n, $2 for CHK, divide by zero, TRAPV and address error, $7 for the bus error.
 - mmu_full: the two fault rows' frames are INVALID in this run (stack read after translation was switched off); fixed in the following commit, recheck on the next run.
+
+`timing_core_A64_2026-12-06.jsonl` and `mmu_full_core_A64_timing_2026-12-06.jsonl`: the same core with the timing suite (`58f7a1c`, boot checksum `3EF27237`). This is the core's baseline for comparison with the tester's real LC 475 runs.
+
+- mmu_full: the fault frames are now valid format $7: SR, PC, `$7008`, EA `$00009010`, SSW `$0405` (ATC fault, write, supervisor data).
+- timing: 206 tests in write-through and copyback, none trapping. Cycles per unit = (ticks[0] - ticks[1]) / K × (25 MHz / 783.36 kHz) / units. The empty marker reads 0.00 and simple ALU ops 1.00. ALU, shift, bitfield, MUL and DIV match the 68040 UM exactly.
+- Differences from the UM worth checking on real hardware: write-through stores about 6 cycles (UM 1), read-modify-write about 14; copyback store then load of the same long word 4 (UM 2); read miss line fill about 14; copyback store miss 28-32 (write-allocate); NOP 12 (UM 8); EXG 3 (UM 1); LEA/JMP (A0) 8.2 (UM 5); DBRA falling through about 3 extra; TRAP/RTE about 10 over in copyback. VRAM reads 6-7, writes 4; ROM cached; a VIA1 read 31.4 (one E-clock).
