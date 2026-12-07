@@ -13,8 +13,9 @@ Usage: build_bench_hfv.py SRCDIR OUT.hfv
        build_bench_hfv.py fix-aliases DISK.hda   (after rb-cli expand)
   SRCDIR holds: NEWOS755.hdv, Speedo402.img, Snooper 2.0.image,
   Norton Utilities CD.image, the Norton 3.1.3 floppies Install Me First.image
-  and Utilities Disk 2.image (DiskCopy 4.2), and the unar output folder
-  "MacBench® 3.0 ƒ" (with its .rsrc AppleDouble files).
+  and Utilities Disk 2.image (DiskCopy 4.2), and the unar output folders
+  "MacBench® 3.0 ƒ", "MacBench™ 2.0 ƒ", "Speedometer 3.23 f" and
+  "Snooper 1.0" (with their .rsrc AppleDouble files).
 """
 
 import os
@@ -125,7 +126,7 @@ def import_unar_tree(path):
 
 README = """LC 475 BENCHMARK DISK
 
-Thank you for testing! This disk is a plain System 7.5.5 install plus five benchmark and diagnostic tools. The very same disk image runs on our FPGA LC 475 core, so please change as little as possible.
+Thank you for testing! This disk is a plain System 7.5.5 install plus four benchmark and diagnostic tools, each in two versions (old scores and new scores compare with different published figures). The very same disk image runs on our FPGA LC 475 core, so please change as little as possible.
 
 BEFORE THE FIRST RUN
 1. Open Control Panels > Memory and set: Disk Cache 128K, Virtual Memory Off, 32-Bit Addressing On and RAM Disk Off (where shown). Restart.
@@ -133,10 +134,10 @@ BEFORE THE FIRST RUN
 3. Leave everything else as it is. No extra extensions or control panels, please.
 
 THE TOOLS (aliases on the desktop, originals in the Benchmarks folder)
-- Speedometer 4.02: run the Performance Rating tests (CPU, Graphics, Disk, Math).
-- Norton System Info 3.5.3 and 3.1.3: two versions with different benchmark scales. Run the benchmark in each and capture EVERY page of the results (overall, CPU, disk, video, ...).
-- MacBench 3.0: run the Main Tests suite. The CD-ROM tests are switched off (no MacBench CD), and on a 68LC040 (no FPU) the Floating Point test may refuse to run or crawl; both are expected.
-- Snooper 2.0: run its hardware tests and its benchmarks; save or capture the report.
+- Speedometer 4.02 and 3.23: run the Performance Rating tests (CPU, Graphics, Disk, Math).
+- MacBench 3.0 and 2.0: run the main test suite. In 3.0 the CD-ROM tests are switched off (no MacBench CD), and on a 68LC040 (no FPU) the floating point tests may refuse to run or crawl; both are expected.
+- Norton System Info 3.5.3 and 3.1.3: run the benchmark and capture EVERY page of the results (overall, CPU, disk, video, ...).
+- Snooper 2.0 and 1.0: run the hardware tests and the benchmarks; save or capture the report.
 
 Run each benchmark three times, with a restart in between.
 
@@ -328,11 +329,23 @@ def main():
     snoop = read_vol(p('Snooper 2.0.image'), 84, 819200)  # DiskCopy 4.2
     nucd = read_vol(p('Norton Utilities CD.image'), 9 * 512)
     macbench = import_unar_tree(p('MacBench® 3.0 ƒ'))
+    macbench2 = import_unar_tree(p('MacBench™ 2.0 ƒ'))
+    speedo3 = import_unar_tree(p('Speedometer 3.23 f'))
+    snoop1 = import_unar_tree(p('Snooper 1.0'))
+
+    # unar wrote the '>' of "Speedo 3.21—>3.23 Doc" as '_', which mac_name
+    # turns into '/'. Restore the name; the file is plain text with no
+    # Finder info.
+    doc = speedo3.pop('Speedo 3.21—/3.23 Doc')
+    doc.type, doc.creator = b'TEXT', b'ttxt'
+    speedo3['Speedo 3.21—>3.23 Doc'] = doc
 
     bench = machfs.Folder()
     bench['Speedometer 4.02'] = take(speedo, 'Speedometer 4.02',
                                      'Machine Records')
+    bench['Speedometer 3.23'] = speedo3
     bench['Snooper 2.0'] = take(snoop, 'Snooper 2.0', 'ReadMe!')
+    bench['Snooper 1.0'] = snoop1
 
     inst = nucd['Install Files']
     tools = take(inst, 'System Info', 'Norton Disk Doctor',
@@ -360,21 +373,27 @@ def main():
 
     mb_name = 'MacBench® 3.0 ƒ'
     bench[mb_name] = macbench
+    bench['MacBench™ 2.0 ƒ'] = macbench2
     vol['Benchmarks'] = bench
 
     desk = vol['Desktop Folder']
     desk['Read Me First'] = text_file(README)
     desk['Read Me First'].x, desk['Read Me First'].y = 40, 20  # v, h
+    # One row per tool, newer version on the left; fits 512x384.
     targets = [
-        ('Speedometer 4.02', bench['Speedometer 4.02']['Speedometer 4.02']),
-        ('Norton System Info 3.5.3', tools['System Info']),
-        ('Norton System Info 3.1.3', nu313['System Info']),
-        ('Norton Utilities', norton['Norton Utilities']),
-        ('MacBench 3.0', macbench['MacBench® 3.0']),
-        ('Snooper 2.0', bench['Snooper 2.0']['Snooper 2.0']),
+        ('Speedometer 4.02', bench['Speedometer 4.02']['Speedometer 4.02'],
+         0, 0),
+        ('Speedometer 3.23', speedo3['Speedometer 3.23'], 1, 0),
+        ('MacBench 3.0', macbench['MacBench® 3.0'], 0, 1),
+        ('MacBench 2.0', macbench2['MacBench™ 2.0'], 1, 1),
+        ('Norton System Info 3.5.3', tools['System Info'], 0, 2),
+        ('Norton System Info 3.1.3', nu313['System Info'], 1, 2),
+        ('Norton Utilities', norton['Norton Utilities'], 2, 2),
+        ('Snooper 2.0', bench['Snooper 2.0']['Snooper 2.0'], 0, 3),
+        ('Snooper 1.0', snoop1['Snooper'], 1, 3),
     ]
-    for i, (name, target) in enumerate(targets):
-        desk[name] = alias_to(target, 20 + 90 * (i // 4), 100 + 64 * (i % 4))
+    for name, target, col, row in targets:
+        desk[name] = alias_to(target, 20 + 110 * col, 100 + 64 * row)
 
     img = bytearray(vol.write(size=VOL_SIZE, desktopdb=True, bootable=True))
     # Root is CNID 2. The Finder expects these two hidden.

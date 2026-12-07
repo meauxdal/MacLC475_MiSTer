@@ -1,6 +1,6 @@
 # Real LC 475 test kit (plan)
 
-A tester has several real Macintosh LC 475s and will run tests for us. This plan says what we send them, what we want back, and how each result feeds the core. Status: first kit assembled (pre-boot disk plus a benchmark disk with four tools); see [tests/kit/README.md](../tests/kit/README.md) for how it is built and [the tester procedure](../tests/kit/TESTER_PROCEDURE.txt).
+A tester has several real Macintosh LC 475s and will run tests for us. This plan says what we send them, what we want back, and how each result feeds the core. Status: first kit assembled (pre-boot disk plus a benchmark disk with four tools, each in two versions); see [tests/kit/README.md](../tests/kit/README.md) for how it is built and [the tester procedure](../tests/kit/TESTER_PROCEDURE.txt).
 
 ## Principles
 
@@ -115,5 +115,5 @@ Licensing is not a concern: abandonware on a private image for a single tester. 
 
 ## Still unknown
 
-- Storage: answered. The tester has an AztecMonster CF adapter and writes our raw `.hda` images to the card with `dd`. The first kit's benchmark disk holds only Speedometer 4.02, Norton Utilities 3.5.3, Norton System Info 3.1.3, MacBench 3.0 and Snooper 2.0; the other tools above are for a later kit.
+- Storage: answered. The tester has an AztecMonster CF adapter and writes our raw `.hda` images to the card with `dd`. The first kit's benchmark disk holds only Speedometer 4.02 and 3.23, MacBench 3.0 and 2.0, Norton Utilities 3.5.3 with Norton System Info 3.1.3, and Snooper 2.0 and 1.0; the other tools above are for a later kit.
 - Whether any unit has a full 68040. Expect at least one stock 68LC040; the FPU tests detect the CPU and adapt either way.
