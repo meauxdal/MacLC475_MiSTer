@@ -17,7 +17,7 @@ assign EXT_BUS[35:33] = 3'd0;
 assign EXT_BUS[31:16] = 16'd0;
 
 iosb #(.CDROM(0)) bus (
-    .clk(clk), .nreset(nreset), .ce(ce), .cuda_power_reset_n(nreset), .cuda_host_reset_n(nreset),
+    .clk(clk), .nreset(nreset), .board_q605(1'b0), .ce(ce), .cuda_power_reset_n(nreset), .cuda_host_reset_n(nreset),
     .sel(sel), .write(write), .addr(addr), .be(be), .wdata(wdata), .rdata(rdata), .ack(ack),
     .floppy_sel(floppy_sel), .floppy_write(floppy_write), .floppy_addr(floppy_addr),
     .floppy_wdata(floppy_wdata), .floppy_rdata(floppy_rdata),

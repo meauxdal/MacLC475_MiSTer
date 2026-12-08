@@ -58,6 +58,7 @@ module lc475
 	// 7=68 MB, 8=100 MB.
 	input   [3:0] ram_cfg,
 	input   [2:0] mon_sel,       // DAFB monitor, see dafb.sv
+	input         board_q605,    // board ID: 0 = LC 475, 1 = Quadra 605 (iosb.sv)
 
 	// platform memory beat port
 	output reg        mem_req,
@@ -497,6 +498,7 @@ iosb #(.CDROM(CDROM), .SYS_CLK_HZ(CLK_HZ)) iosb (
 	.floppy_addr(floppy_addr), .floppy_wdata(floppy_wdata), .floppy_rdata(floppy_rdata),
 `endif
 	.nreset(nreset),
+	.board_q605(board_q605),
 	.cpu_rsto_n(cpu_rsto_n),
 	.cuda_power_reset_n(cuda_power_reset_n),
 	.cuda_host_reset_n(cuda_host_reset_n),

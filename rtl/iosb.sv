@@ -31,6 +31,10 @@ module iosb
 (
 	input         clk,
 	input         nreset,
+	// Board model strap, latched by the top level under reset: 0 = LC 475
+	// ($A55A2221), 1 = Quadra 605 ($A55A2225).  On the real board this is the
+	// J118 jumper; the two machines are otherwise the same hardware.
+	input         board_q605,
 	// The 68040's RSTO (RESET instruction), low for 512 bus clocks.  On the
 	// real board it resets the I/O chips but not Cuda, the memory controller
 	// or the disks.  NetBSD reboots by jumping to ROM+$90, whose RESET must
@@ -1102,11 +1106,18 @@ always @(posedge clk) begin
 					sdma_watch <= 0;
 					astate     <= A_SDMA;
 				end
-				// $5FFFFFFC is the board ID the ROM keys the model on (MAME
-				// macquadra605.cpp): A55A2225 = Quadra 605, A55A2221 =
-				// LC/Performa 475, A55A222E = LC 575.  VIA1 PA does not
-				// distinguish them.
-				else if (sel_id) rdata <= (addr == 26'h3FFFFFF) ? 32'hA55A2221 : 32'hA55A2BAD;
+				// $5FFFFFFC is the board ID.  The ROM ($40804BE4) wants it
+				// read-only with $A55A in the high word, then matches the
+				// low word exactly against its ProductInfo table; an ID with
+				// no entry hangs the ROM.  Low word = $22, then family in
+				// bits 7:2 (bit 2 is J118: LC 475 vs Quadra 605), then the
+				// clock strap in bits 1:0 (0/1/2 = 20/25/33 MHz, which sets
+				// MEMCjr refresh).  $2221 = LC/Performa 475 (Gestalt 89),
+				// $2225 = Quadra 605 (94); the 33 MHz IDs ($2222, $2226,
+				// $222E LC 575) belong to a 33 MHz build.  VIA1 PA does not
+				// distinguish the models.
+				else if (sel_id) rdata <= (addr == 26'h3FFFFFF) ?
+					(32'hA55A2221 | {29'd0, board_q605, 2'b00}) : 32'hA55A2BAD;
 				else rdata <= 32'h0;             // inert device space
 			end
 		end

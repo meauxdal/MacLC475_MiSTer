@@ -59,20 +59,21 @@ localparam CONF_STR = {
 	"MacLC475;UART57600:115200,MIDI;",
 	"-;",
 
-	"SC0,HDAIMGVHD,Pri. disk (ID 0);", 	// SC remembers mounts across restarts
-	"SC1,HDAIMGVHD,Disk (ID 1);",
-	"SC4,ISOTO*CUEBINCHD,CD-ROM (ID 3);",
+	"SC0,HDAIMGVHD,HDD (SCSI ID 0);", 	// SC remembers mounts across restarts
+	"SC1,HDAIMGVHD,HDD (SCSI ID 1);",
+	"SC4,ISOTO*CUEBINCHD,CD (SCSI ID 3);",
 	"-;",
 
 `ifdef FLOPPY_SE30
-	"S6,DSKIM*DC*,Floppy disk;",        // S unmounts at next restart
-	"O[18],Floppy Write Protect,Off,On;",
+	"S6,DSKIM*DC*,3.5 Floppy;",        // S unmounts at next restart
+	"O[18],Write Protect,Off,On;",
 `elsif SWIM2
-	"S6,DSKIM*DC*,Floppy disk;",
-	"O[18],Floppy Write Protect,Off,On;",
+	"S6,DSKIM*DC*,3.5 Floppy;",
+	"O[18],Write Protect,Off,On;",
 `endif
 	"-;",
 
+	"O[19],Model,LC 475,Quadra 605;",
 	"O[52:49],Memory,4MB,5MB,6MB,8MB,12MB,20MB,36MB,68MB,100MB;",
 	"-;",
 
@@ -80,9 +81,9 @@ localparam CONF_STR = {
 	"P2-;",
 `ifndef VIDEO_512_OFF
 `ifdef VRAM_BRAM
-	"P2O[5],Monitor,640x480p,640x480i,512x384p;",   // needs 512x384i
+	"P2O[5],Monitor,640x480p,640x480i,512x384p;",
 `else
-	"P2O[5:4],Monitor,640x480p,640x480i,512x384p;", // needs 512x384i
+	"P2O[5:4],Monitor,640x480p,640x480i,512x384p;", //  ("512x384i" via AV Control Panel?)
 `endif
 `endif
 	"P2O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
@@ -664,6 +665,11 @@ wire [3:0] ram_cfg_osd = (status[52:49] > 4'd8 ||
 reg [3:0] ram_cfg = 4'd0;
 always @(posedge clk_sys) if (reset) ram_cfg <= ram_cfg_osd;
 
+// Model (OSD [19]) is the board-ID strap the ROM reads at boot
+// (rtl/iosb.sv), so it too changes only at reset.
+reg board_q605 = 1'b0;
+always @(posedge clk_sys) if (reset) board_q605 <= status[19];
+
 wire        sdr_line_valid;
 wire        sdr_wq_room;
 
@@ -705,6 +711,7 @@ end
 
 // Only settings latched under reset need the pending indicator.
 assign settings_pending = (ram_cfg != ram_cfg_osd)
+	|| (board_q605 != status[19])
 `ifndef VIDEO_512_OFF
 	|| (monitor != monitor_osd)
 `endif
@@ -735,6 +742,7 @@ lc475 #(.AP040_HAS_FPU(0), .CLK_HZ(SYS_CLK_HZ), .RAM_ADDR_BITS(RAM_ADDR_BITS), .
 	.nreset_vid(nreset_vid),
 	.ram_cfg(ram_cfg),
 	.mon_sel(monitor),
+	.board_q605(board_q605),
 
 	.mem_req(mem_req),
 	.mem_write(mem_write),
