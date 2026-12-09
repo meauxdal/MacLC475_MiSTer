@@ -1127,12 +1127,32 @@ endfunction
 // WB fast store: a copyback store that hit, within one line
 //--------------------------------------------------------------------------
 wire wb_st   = m4.r.v && st_v && (m4.r.mem == M_ST || m4.r.mem == M_RMW);
+// A write-through store that hit, within one line (FAST_BUS): its bus write
+// is the plain one a miss makes (ex_wq, or E_IDLE's FAST_BUS branch), and
+// its bytes go into the data RAM through the fast store's port in the first
+// WB clock in which the engine leaves that port alone -- E_IDLE, or that bus
+// write itself -- merged into DC2's copy like the fast store's (wfm).  A load of
+// those bytes behind it then stays on the fast path; through E_W_PART the
+// engine's job spoiled the load's copy (m2.fast), and the load took a slow
+// job of its own after the store, 16 clocks a load/ADDQ/store loop where a
+// real LC 475 takes 9.  MC68040UM 4.4.1: a write-through hit updates the
+// line and writes the bus.
+logic wt_done;                    // ... its RAM write made (until WB moves)
+wire wb_wt = FAST_BUS && wb_st && !m4.split && m4.x.ok && !m4.x.flt && m4.x.hit &&
+             m4.x.cm == 2'b00 && dc_en && !m4.r.lock && (m4.r.msz != SZ_Q) &&
+             !wt_done && !e_wst_done &&
+             ((e_st == E_IDLE) ||
+              ((e_st == E_BUS || e_st == E_BUS_W) && e_wq && !bo.line && e_ret == E_W_DONE));
+always_ff @(posedge clk)
+	if (!nreset || adv_wb) wt_done <= 1'b0;
+	else if (wb_wt && !sn_frz) wt_done <= 1'b1;
+
 wire wb_fast = wb_st && !m4.split && m4.x.ok && !m4.x.flt && m4.x.hit &&
                m4.x.cm == 2'b01 && dc_en && !m4.r.lock && (m4.r.msz != SZ_Q) &&
                (e_st == E_IDLE) && !e_wst_done;
 wire  [31:0] wbf_word = lanes32(lalign(st_data, m4.r.msz), m4.r.a[1:0]);
 wire  [15:0] wbf_be   = bmask(m4.r.a[3:0], nbytes(m4.r.msz));
-assign wfm      = wb_fast && !sn_frz;
+assign wfm      = (wb_fast || wb_wt) && !sn_frz;
 assign wfm_set  = m4.x.pa[CSH:4];
 assign wfm_way  = m4.x.way;
 assign wfm_be   = wbf_be;
@@ -1183,7 +1203,7 @@ wire wb_slow  = wb_st && !wb_fast && !wb_fs && !wfs_p1 && !e_wst_done && !m4.pre
 // the engine is idle.
 wire ex_wq    = FAST_BUS && m3.r.v && (m3.r.mem == M_ST || m3.r.mem == M_RMW) &&
                 !m3.pre && !m3.split && !m3.r.lock && (m3.r.msz != SZ_Q) &&
-                !(m3.x.hit && dc_en);
+                !(m3.x.hit && dc_en && m3.x.cm != 2'b00);
 wire exw_ok   = m4.r.v && st_v;          // the store arrived, valid
 wire [31:0] bo_wdx = e_exw ? lalign(st_data, m4.r.msz) : bo_wd;
 // synthesis translate_off
@@ -1633,6 +1653,15 @@ always_ff @(posedge clk) begin
 			vp_set = m4.x.pa[CSH:4]; vp_wm[m4.x.way] = 1'b1; vp_dwe = 1'b1; vp_dv = 1'b1;
 			wfs_p1  <= 1'b1;
 		end
+		if (wb_wt && !sn_frz) begin
+			// (write-through: the line stays clean)
+			dw      <= 1'b1;
+			dw_set  <= m4.x.pa[CSH:4];
+			dw_way  <= m4.x.way;
+			dw_be   <= wbf_be;
+			dw_src  <= 2'd0;
+			dw_word <= wbf_word;
+		end
 		if (wfs_p1 && !sn_frz) begin
 			wfs_p1 <= 1'b0;
 			if (m4.x1.hit) begin
@@ -1731,9 +1760,11 @@ always_ff @(posedge clk) begin
 				e_x    <= m4.x;
 				e_n    <= m4.split ? 3'(5'd16 - {1'b0, m4.r.a[3:0]}) : nbytes(m4.r.msz);
 				bo_err <= 1'b0;
-				if (FAST_BUS && !m4.split && !m4.r.lock && !(m4.x.hit && dc_en)) begin
+				if (FAST_BUS && !m4.split && !m4.r.lock &&
+				    !(m4.x.hit && dc_en && (m4.x.cm != 2'b00 || m4.r.msz == SZ_Q))) begin
 					// E_W_PART's plain bus write, decided two clocks early: a
-					// miss (or the cache off) has no line to push or update.
+					// miss (or the cache off) has no line to push or update,
+					// and a write-through hit's update is wb_wt's.
 					// A MOVE16 store (SZ_Q) goes the same way as a line write
 					// of mv_line, which its source read filled before the
 					// store reached WB.

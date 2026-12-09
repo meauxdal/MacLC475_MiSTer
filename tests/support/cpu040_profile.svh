@@ -1,5 +1,5 @@
 // Included by tb_cpu040_machine. Synthetic workloads, not Speedometer scores.
-localparam PROFILE_CASES = 16;
+localparam PROFILE_CASES = 17;
 string profile_name [0:PROFILE_CASES-1];
 reg [31:0] profile_start [0:PROFILE_CASES-1], profile_end [0:PROFILE_CASES-1];
 integer profile_cycles = 0;
@@ -116,7 +116,7 @@ end
 
 task automatic profile_loop(input integer which);
     integer loop_pc;
-    // cases 11-15: RAM in copyback mode (DTT0 over the low 16 MB, as Mac OS
+    // cases 11-16: RAM in copyback mode (DTT0 over the low 16 MB, as Mac OS
     // runs it on an 040); the others keep the default write-through mode
     if (which >= 11) begin
         emit16('h203C); emit32('h0000C020); // MOVE.L #DTT0,D0
@@ -129,7 +129,7 @@ task automatic profile_loop(input integer which);
         emit16('h243C); emit32('hFFFF0000); // MOVE.L #mask,D2
         emit16('h263C); emit32('h0000ABCD); // MOVE.L #pattern,D3
     end
-    emit16('h227C); emit32(which == 15 ? 'h1C000 : which == 14 ? 'h14000 : which == 10 ? 'hF9008000 : which == 9 ? 'hF9007000 : 'hF9003000); // MOVEA.L #a,A1
+    emit16('h227C); emit32(which == 16 ? 'h20000 : which == 15 ? 'h1C000 : which == 14 ? 'h14000 : which == 10 ? 'hF9008000 : which == 9 ? 'hF9007000 : 'hF9003000); // MOVEA.L #a,A1
     emit16('h7000); // MOVEQ #0,D0
     emit16('h323C); emit16(255); // MOVE.W #255,D1
     loop_pc = pc;
@@ -217,6 +217,13 @@ task automatic profile_loop(input integer which);
             profile_name[which] = "copyback RAM to RAM MOVE.L copy, 8 KB";
             repeat (8) emit16('h22D8); // MOVE.L (A0)+,(A1)+
         end
+        16: begin
+            // a store to a line not in the cache (allocated: copyback), each
+            // a new line, 4 KB the earlier cases left out of the cache
+            profile_name[which] = "copyback store miss, a new line each";
+            emit16('h2280); // MOVE.L D0,(A1)
+            emit16('h43E9); emit16(16); // LEA 16(A1),A1
+        end
     endcase
     profile_start[which] = 'h40800000 + pc;
     emit16('h51C9); emit16(16'(loop_pc - pc)); // DBRA D1,loop
@@ -234,7 +241,7 @@ task automatic profile_loop(input integer which);
         0: expected[which] = 1024;
         1,4,5,11,12,13: expected[which] = 256;
         2,3: expected[which] = 'h12345678;
-        6,8,9,10,14,15: expected[which] = 0;
+        6,8,9,10,14,15,16: expected[which] = 0;
         7: expected[which] = 'h0000ABCD;
     endcase
 endtask
@@ -413,6 +420,11 @@ task automatic run_profile;
             if (vram['h8000+i] !== (i < 1024 ? 8'(32'h12345678 >> (24 - 8*(i % 4))) :
                                                8'(i*5 + (i >> 8) + 1)))
                 $fatal(1, "RAM to VRAM MOVE16 copy result %0d", i);
+        // case 1's count, in RAM by its write-through stores: each load read
+        // the store before it from the cache
+        if (read32(0, {mapped_of('h2000), 2'b00}) !== 32'd256)
+            $fatal(1, "Profile write-through RAM read/modify/write result %h",
+                   read32(0, {mapped_of('h2000), 2'b00}));
         // the copyback cases' data, pushed by CPUSHA: case 11's count
         // (0x3000), case 12's last push and case 13's last store (255)
         if (read32(0, {mapped_of('h3000), 2'b00}) !== 32'd256 ||
