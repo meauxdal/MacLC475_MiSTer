@@ -36,6 +36,7 @@
 #include "freestanding.h"
 #include "jsonl_writer.h"
 #include "exc_frame.h"
+#include "progress.h"
 
 extern volatile i16 g_handoff_refnum;
 extern volatile i16 g_handoff_drive;
@@ -62,6 +63,24 @@ extern u32 read_xpram(u8 *buf, u32 count_start);
 
 static JwCtx g_jw_ctx;
 static JsonlWriter g_jw;
+
+/* Crash resume (progress.h): every step below is numbered and
+ * checkpointed before it runs, so a probe that hangs a real machine
+ * costs only its own step; after the power cycle the suite carries on at
+ * the next one. Numbers must not depend on what the machine answers. */
+const u32 g_bench_resumable = 1;
+#define STEP_ID      0
+#define STEP_REG     1      /* 12 register blocks: 1..12 */
+#define STEP_IOWALK 13      /* 8 groups of 8 pages: 13..20 */
+#define STEP_VRAM   21
+#define STEP_TICK   22
+#define STEP_MAP    23      /* 256 x 16 MB: 23..278 */
+static u32 g_first;         /* first step to run (0 unless resumed) */
+static int go(JsonlWriter *w, u32 step) {
+    if (step < g_first) return 0;
+    progress_step(w, step);
+    return 1;
+}
 static u32 g_dtt0_os;
 static u8  g_fpu_buf[8];
 static u8  g_pram[256];
@@ -243,34 +262,39 @@ static void rows_reg(JsonlWriter *w) {
     for (i = 0; i < 64; i++) seq[i] = (u8)i;
     for (i = 0, j = 0; i < 64; i++) if (i != 5) swatch[j++] = (u8)i;  /* $114 */
 
-    dump(w, "via1",   IO_BASE + 0x00000, 0x200, probe_rb, 1, via_idx, sizeof via_idx);
-    dump(w, "via2",   IO_BASE + 0x02000, 0x200, probe_rb, 1, via_idx, sizeof via_idx);
-    dump(w, "scsi",   IO_BASE + 0x10000, 0x10,  probe_rb, 1, scsi_idx, sizeof scsi_idx);
-    dump(w, "swim2",  IO_BASE + 0x1E000, 0x200, probe_rb, 1, swim_idx, sizeof swim_idx);
-    dump(w, "easc",   IO_BASE + 0x14800, 1,     probe_rb, 1, seq, 16);
-    dump(w, "memcjr", IO_BASE + 0x0E000, 4,     probe_rl, 4, seq, 16);
-    dump(w, "iocfg",  IO_BASE + 0x18000, 0x100, probe_rw, 2, seq, 32);
-    dump(w, "id",     0x5FFFFFFCUL,      4,     probe_rl, 4, seq, 1);
-    dump(w, "dafb",   DAFB_BASE + 0x000, 4,     probe_rl, 4, seq, 64);
-    dump(w, "swatch", DAFB_BASE + 0x100, 4,     probe_rl, 4, swatch, 63);
-    dump(w, "ramdac", DAFB_BASE + 0x200, 4,     probe_rl, 4, ramdac_idx, 2);
-    dump(w, "clkgen", DAFB_BASE + 0x300, 4,     probe_rl, 4, seq, 16);
+    u32 k = STEP_REG;
+#define DUMP(...) do { if (go(w, k)) dump(w, __VA_ARGS__); k++; } while (0)
+    DUMP("via1",   IO_BASE + 0x00000, 0x200, probe_rb, 1, via_idx, sizeof via_idx);
+    DUMP("via2",   IO_BASE + 0x02000, 0x200, probe_rb, 1, via_idx, sizeof via_idx);
+    DUMP("scsi",   IO_BASE + 0x10000, 0x10,  probe_rb, 1, scsi_idx, sizeof scsi_idx);
+    DUMP("swim2",  IO_BASE + 0x1E000, 0x200, probe_rb, 1, swim_idx, sizeof swim_idx);
+    DUMP("easc",   IO_BASE + 0x14800, 1,     probe_rb, 1, seq, 16);
+    DUMP("memcjr", IO_BASE + 0x0E000, 4,     probe_rl, 4, seq, 16);
+    DUMP("iocfg",  IO_BASE + 0x18000, 0x100, probe_rw, 2, seq, 32);
+    DUMP("id",     0x5FFFFFFCUL,      4,     probe_rl, 4, seq, 1);
+    DUMP("dafb",   DAFB_BASE + 0x000, 4,     probe_rl, 4, seq, 64);
+    DUMP("swatch", DAFB_BASE + 0x100, 4,     probe_rl, 4, swatch, 63);
+    DUMP("ramdac", DAFB_BASE + 0x200, 4,     probe_rl, 4, ramdac_idx, 2);
+    DUMP("clkgen", DAFB_BASE + 0x300, 4,     probe_rl, 4, seq, 16);
+#undef DUMP
 }
 
 /* ---- IOWALK ---- */
-static void row_iowalk(JsonlWriter *w) {
-    u32 vec[64], val[64], i;
-    status("iowalk", IO_BASE);
-    for (i = 0; i < 64; i++) {
-        vec[i] = probe(probe_rb, IO_BASE + i * 0x1000 + 0xFFC, 0);
+/* One row per 8 pages (32 KB), so a page that hangs costs only its
+ * group of 8. */
+static void row_iowalk(JsonlWriter *w, u32 grp) {
+    u32 vec[8], val[8], i, base = IO_BASE + grp * 0x8000;
+    status("iowalk", base);
+    for (i = 0; i < 8; i++) {
+        vec[i] = probe(probe_rb, base + i * 0x1000 + 0xFFC, 0);
         val[i] = vec[i] ? 0 : g_pv;
     }
     jw_puts(w, "{\"name\":\"IOWALK\"");
-    kv(w, "base", IO_BASE); kv(w, "step", 0x1000); kv(w, "off", 0xFFC);
+    kv(w, "base", base); kv(w, "step", 0x1000); kv(w, "off", 0xFFC);
     jw_puts(w, ",\"vec\":\"");
-    for (i = 0; i < 64; i++) put_hex(w, vec[i], 2);
+    for (i = 0; i < 8; i++) put_hex(w, vec[i], 2);
     jw_puts(w, "\",\"val\":[");
-    for (i = 0; i < 64; i++) { if (i) jw_putc(w, ','); jw_putul(w, val[i]); }
+    for (i = 0; i < 8; i++) { if (i) jw_putc(w, ','); jw_putul(w, val[i]); }
     jw_putc(w, ']');
     end_row(w);
 }
@@ -400,12 +424,36 @@ static void rows_map(JsonlWriter *w) {
     u32 vec[16], val[16];
     u32 run_base = 0, run_n = 0;
     u8  run_vec[16];
-    u32 g, i;
+    u32 g, i, g0 = 0;
+    u8 *sc = progress_scratch();     /* run state, saved with each step */
 
-    for (g = 0; g < 256; g++) {
+    if (g_first > STEP_MAP) {
+        /* Resumed past a hung group: take back the run as it stood when
+         * that group started, and close it there (the hung group breaks
+         * it). The group itself has a HUNG row. */
+        g0 = g_first - STEP_MAP;
+        f_memcpy(&run_base, sc, 4);
+        f_memcpy(&run_n, sc + 4, 4);
+        f_memcpy(run_vec, sc + 8, 16);
+        if (run_n) {
+            jw_puts(w, "{\"name\":\"MAP\"");
+            kv(w, "base", run_base); kv(w, "n", run_n);
+            jw_puts(w, ",\"vec\":\"");
+            for (i = 0; i < 16; i++) put_hex(w, run_vec[i], 2);
+            jw_putc(w, '"');
+            end_row(w);
+            run_n = 0;
+        }
+    }
+
+    for (g = g0; g < 256; g++) {
         u32 base = g << 24;
         int any_data = 0;
-        if ((g & 15) == 0) status("map", base);
+        f_memcpy(sc, &run_base, 4);
+        f_memcpy(sc + 4, &run_n, 4);
+        f_memcpy(sc + 8, run_vec, 16);
+        go(w, STEP_MAP + g);
+        if ((g & 15) == 0 || g == g0) status("map", base);
         for (i = 0; i < 16; i++) {
             vec[i] = probe(probe_rl, base + (i << 20) + 0xFFFFC, 0);
             val[i] = vec[i] ? 0 : g_pv;
@@ -463,25 +511,25 @@ void bench_main(void) {
     g_jw_ctx.base_offset = g_results_offset;
     g_jw_ctx.max_bytes   = g_results_max_bytes;
     jw_init(w, &g_jw_ctx);
+    progress_begin(w);
+    g_first = progress_first_step();
 
     display_wipe(480);
     paint_string(4, 4, "LC 475 HARDWARE PROBES", 40);
     g_dtt0_os = MOVEC_RD(0x0006);
 
-    status("id", 0);
-    row_id(w, sr_os);
-    jw_commit_line(w);
-
+    if (go(w, STEP_ID)) {
+        status("id", 0);
+        row_id(w, sr_os);
+    }
     rows_reg(w);
-    jw_commit_line(w);
-
-    row_iowalk(w);
-    row_vram(w);
-    jw_commit_line(w);
-
-    rows_tick(w);
-    jw_commit_line(w);
-
+    {
+        u32 grp;
+        for (grp = 0; grp < 8; grp++)
+            if (go(w, STEP_IOWALK + grp)) row_iowalk(w, grp);
+    }
+    if (go(w, STEP_VRAM)) row_vram(w);
+    if (go(w, STEP_TICK)) rows_tick(w);
     rows_map(w);
 
     mask_ints();

@@ -8,7 +8,7 @@ THE IMAGES
 
 SHA-256, to check the download:
 1_LC475_Benchmarks_755.hda  02be971a65789cbb1db418877993450c527f37677de09dc6b62e1702f514a03b
-2_LC475_PreBoot_Tests.hda   dace7645d93148ec246a5f2c813f61d4ac42cd8a9baaf46f0bb70206b605ff44
+2_LC475_PreBoot_Tests.hda   fc58761e620f5e9281a025f0643e5a59a0fe61a592dfa46fa51d659e89fb3b17
 
 WRITING AN IMAGE TO THE CF CARD
 Write the .hda raw to the whole card (not to a partition), exactly like a .img. Everything on the card is replaced.
@@ -29,9 +29,9 @@ PART 1: BENCHMARK DISK
 
 PART 2: PRE-BOOT TESTS
 1. Write a FRESH copy of 2_LC475_PreBoot_Tests.hda to the card (fresh for every machine, so results never mix). Fit it, power on.
-2. A few lines of letters and hex numbers appear at the top left first. Please note the value after "C": it should be F3859CC5. Then the tests run on their own, each one painting its progress. Between tests the screen clears and the next one starts; a screen saying "DONE" or "Power off" in the middle is normal, keep waiting.
-3. The run is finished when the screen shows "HW BENCH DONE" and then "Power off and extract /Results.jsonl", and nothing changes for a minute. It takes a few minutes. Then power off.
-4. If the screen stops changing for more than 10 minutes before that, photograph the screen (the top line shows what was being tested), then power off and carry on.
+2. The tests run on their own, each one painting its progress. Between tests the screen clears and the next one starts; a screen saying "DONE" or "Power off" in the middle is normal, keep waiting.
+3. If the screen stops changing for 5 minutes, the machine has hung on a test. Power off, wait 10 seconds and power on again: the disk remembers where it was and carries on by itself, skipping what hung. Do this as often as needed; no photos or notes are needed.
+4. The run is finished when the screen says "ALL TESTS FINISHED. Power off now." and nothing changes for a minute. It takes a few minutes (longer with power cycles). Then power off. Powering on again later just shows the same message.
 5. Read the image back (first 40 MB):
    sudo dd if=/dev/sdX of=unitA_preboot.hda bs=1M count=40   (macOS: bs=1m)
 
@@ -48,7 +48,7 @@ A FEW ANSWERS (per machine)
 - Anything in the PDS slot or the ROM SIMM slot, and any other modifications (recap, battery, PSU).
 - Is the PRAM battery fresh, dead or missing?
 - Did the machine have any known faults before testing (no chime, odd colors, crashes, flaky floppy or sound)?
-- Value after "C" on the pre-boot screen, and roughly how long the pre-boot run took to reach "HW BENCH DONE".
+- Roughly how long the pre-boot run took to reach "ALL TESTS FINISHED", and how many times you had to power-cycle it.
 - Anything that looked or sounded different between the two disks or between your machines.
 
 ONCE FOR THE WHOLE KIT

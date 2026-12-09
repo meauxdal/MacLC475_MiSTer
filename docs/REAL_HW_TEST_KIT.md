@@ -81,7 +81,7 @@ Gestalt dump, ROM checksum and version, machine ID, PRAM dump, VIA timer rate, C
 
 - One all-in-one LC 475 pre-boot HDA (same layout as the Q800 one: suites plus a results region), plus the Mac OS app on the kit HDA. Keep the Q800 integer suite in, as a cheap confirmation run.
 - Results include the kit version, the machine's ROM checksum and CPU detection, so returned files identify themselves.
-- Each suite writes its results before the next one starts, so a crash late in the run doesn't lose earlier data; a crash in a suite is itself recorded on the next boot.
+- Each suite writes its results before the next one starts, so a crash late in the run doesn't lose earlier data; a crash in a suite is itself recorded on the next boot. Built for kit 2 (`supervisor_bench/progress.c`): a 512-byte `/Progress` file holds each suite's state, the step it last started and the bytes it had committed. After a hang the tester only power-cycles: suites already done are skipped, `mmu_full` (per row) and `hw` (per register block, 8-page I/O group, and 16 MB of the address map) carry on after the step that hung and record a `HUNG` row for it, and any other suite is marked hung and skipped. The two suites that can hang real hardware run last. `split_allinone_results.py` prints the record from a returned image. Rehearse with a `CDEFS=-DPROG_REHEARSE` build, which fakes three hangs.
 - Run the finished kit on the current core build first, exactly as the tester will, and keep those results as the comparison set.
 
 ## Third-party tools

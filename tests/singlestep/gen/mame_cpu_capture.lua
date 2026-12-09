@@ -4816,6 +4816,41 @@ tests[#tests + 1] = {
     raises_exception = true,
 }
 
+-- More changes of flow to an odd target. Real LC 475 silicon stacks the
+-- JMP's own PC for JMP (A0) (kit 1); these pin down the other modes and
+-- the other instructions. Mirrored by hand into cpu_tests.h after the
+-- JMP (A0) row (MAME was not available when they were added).
+local odd_cof = {
+    { "EXC: JMP (1,A0) where A0=$1800 (odd, vec 3 / $0C)",
+      preload_an_scratch({[0] = 0}), concat(bw(0x4EE8), bw(0x0001)) },
+    { "EXC: JMP (0,A0,D1.W) where A0=$1800 D1=1 (odd, vec 3 / $0C)",
+      concat(preload_an_scratch({[0] = 0}), emit_moveq(1, 1)),
+      concat(bw(0x4EF0), bw(0x1000)) },
+    { "EXC: JMP (1,PC) (odd, vec 3 / $0C)", {}, concat(bw(0x4EFA), bw(0x0001)) },
+    { "EXC: JSR (A0) where A0=$1801 (odd, vec 3 / $0C)",
+      preload_an_scratch({[0] = 1}), bw(0x4E90) },
+    { "EXC: JSR (1,PC) (odd, vec 3 / $0C)", {}, concat(bw(0x4EBA), bw(0x0001)) },
+    { "EXC: BSR.B *+3 (odd, vec 3 / $0C)", {}, bw(0x6101) },
+    { "EXC: BSR.W *+3 (odd, vec 3 / $0C)", {}, concat(bw(0x6100), bw(0x0001)) },
+    { "EXC: BRA.B *+3 (odd, vec 3 / $0C)", {}, bw(0x6001) },
+    { "EXC: BRA.W *+3 (odd, vec 3 / $0C)", {}, concat(bw(0x6000), bw(0x0001)) },
+    { "EXC: BEQ.B *+3 taken Z=1 (odd, vec 3 / $0C)", preload_ccr(0x04), bw(0x6701) },
+    { "EXC: DBF D0,*+3 taken D0=1 (odd, vec 3 / $0C)",
+      emit_moveq(0, 1), concat(bw(0x51C8), bw(0x0001)) },
+    { "EXC: RTS to $1801 (odd, vec 3 / $0C)",
+      concat(bw(0x486E), bw(0x0001)), bw(0x4E75) },     -- PEA (1,A6); RTS
+}
+for _, r in ipairs(odd_cof) do
+    tests[#tests + 1] = { name = r[1], preload = r[2], test = r[3],
+                          raises_exception = true }
+end
+-- Not taken: the odd target must not fault.
+tests[#tests + 1] = {
+    name    = "BNE.B *+3 not taken Z=1 (odd target, no fault)",
+    preload = preload_ccr(0x04),
+    test    = bw(0x6601),
+}
+
 -- Line A trap ($A000) -- vector 10 / $28
 -- Any $AXXX opcode is unimplemented and traps to the Line A emulator
 -- vector (per PRM Table B-1, vector 10). Mac OS uses $AXXX for toolbox

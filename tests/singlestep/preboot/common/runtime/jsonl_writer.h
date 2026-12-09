@@ -41,4 +41,11 @@ void jw_commit_line(JsonlWriter *w);
 
 void jw_flush(JsonlWriter *w);    /* zero-pad and flush, then advance */
 
+/* Raw partition I/O through the same driver path (len a multiple of 512;
+ * returns ioResult). Not on JW_BACKEND_EXTERN builds. */
+i16 jw_disk_io(const JwCtx *ctx, u32 byte_off, u8 *buf, u32 len, int is_read);
+
+/* Continue after `bytes` already committed (crash resume, progress.c). */
+i16 jw_resume(JsonlWriter *w, u32 bytes);
+
 #endif

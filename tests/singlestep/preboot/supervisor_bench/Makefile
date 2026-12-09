@@ -105,7 +105,9 @@ $(BUILD)/payload_entry_scsi.o: payload_entry_scsi.s | $(BUILD)
 	$(AS) $(ASFLAGS) -o $@ $<
 $(BUILD)/variant_cpu_scsi.o: variant_cpu_scsi.s | $(BUILD)
 	$(AS) $(ASFLAGS) -o $@ $<
-$(BUILD)/bench_main.o: bench_main.c | $(BUILD)
+$(BUILD)/progress.o: progress.c progress.h $(COMMON_RUNTIME)/jsonl_writer.h | $(BUILD)
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(BUILD)/bench_main.o: bench_main.c ../../gen/cpu_tests.h | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<
 $(BUILD)/fpu_bench_main.o: fpu_bench_main.c ../../gen/fpu_tests.h | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<
@@ -116,7 +118,7 @@ $(BUILD)/cpu_fpu_save_restore_bench_main.o: cpu_fpu_bench_main.c ../../macos_ben
 
 # ---------- FPU bench payload ----------
 FPU_SCSI_OBJS := $(BUILD)/payload_entry_cpu.o \
-                 $(BUILD)/variant_cpu_scsi.o \
+                 $(BUILD)/variant_cpu_scsi.o $(BUILD)/progress.o \
                  $(BUILD)/fpu_bench_main.o \
                  $(BUILD)/jsonl_writer.o \
                  $(BUILD)/freestanding.o \
@@ -142,7 +144,7 @@ $(BUILD)/timing_bench_main.o: timing_bench_main.c $(BUILD)/timing_hw.h $(COMMON_
 $(BUILD)/timing_sample.o: timing_sample.s | $(BUILD)
 	$(AS) $(ASFLAGS) -o $@ $<
 TIMING_OBJS := $(BUILD)/payload_entry_cpu.o \
-               $(BUILD)/variant_cpu_scsi.o \
+               $(BUILD)/variant_cpu_scsi.o $(BUILD)/progress.o \
                $(BUILD)/timing_bench_main.o \
                $(BUILD)/timing_sample.o \
                $(BUILD)/jsonl_writer.o \
@@ -162,12 +164,12 @@ hw:          $(BUILD)/boot_stub_patch.bin $(BUILD)/payload_hw_scsi.bin
 .PHONY: hw
 $(BUILD)/recovery_nodot.o: $(COMMON_RUNTIME)/recovery.s | $(BUILD)
 	$(AS) $(ASFLAGS) --defsym NO_SCRNBASE_DOT=1 -o $@ $<
-$(BUILD)/hw_bench_main.o: hw_bench_main.c $(COMMON_RUNTIME)/exc_frame.h | $(BUILD)
+$(BUILD)/hw_bench_main.o: hw_bench_main.c $(COMMON_RUNTIME)/exc_frame.h progress.h | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<
 $(BUILD)/hw_probe.o: hw_probe.s | $(BUILD)
 	$(AS) $(ASFLAGS) -o $@ $<
 HW_OBJS := $(BUILD)/payload_entry_cpu.o \
-           $(BUILD)/variant_cpu_scsi.o \
+           $(BUILD)/variant_cpu_scsi.o $(BUILD)/progress.o \
            $(BUILD)/hw_bench_main.o \
            $(BUILD)/hw_probe.o \
            $(BUILD)/jsonl_writer.o \
@@ -182,7 +184,7 @@ $(BUILD)/payload_hw_scsi.elf: $(HW_OBJS) $(PAYLOAD_LD)
 
 # ---------- CPU+FPU integration payloads (full corpus + FSAVE/FRESTORE) ----------
 CPU_FPU_COMMON_OBJS := $(BUILD)/payload_entry_cpu.o \
-                 $(BUILD)/variant_cpu_scsi.o \
+                 $(BUILD)/variant_cpu_scsi.o $(BUILD)/progress.o \
                  $(BUILD)/jsonl_writer.o \
                  $(BUILD)/freestanding.o \
                  $(BUILD)/eject.o \
@@ -201,11 +203,12 @@ $(BUILD)/recovery_mmu.o: $(COMMON_RUNTIME)/recovery.s | $(BUILD)
 	$(AS) $(ASFLAGS) --defsym MMU_RECOVERY=1 -o $@ $<
 $(BUILD)/mmu_bench_main.o: mmu_bench_main.c ../../gen/mmu_tests.h | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<
-# 48K batch: the whole full-MMU run buffers in RAM and flushes ONCE at the
-# end, after mmu_restore() — mid-corpus SCSI writes must not run on test
-# MMU state, and MAME cannot emulate the alternative (finding 24).
-$(BUILD)/mmu_bench_main_full.o: mmu_bench_main.c ../../gen/mmu_tests.h | $(BUILD)
-	$(CC) $(CFLAGS) -DMMU_FULL -DJW_BATCH_BYTES=49152 -c -o $@ $<
+# Commits after every row with the OS MMU state restored first (SCSI
+# writes must not run on test MMU state, finding 24), so a hang on real
+# hardware costs one row (progress.c). Standard 16K batch: the writer
+# struct layout must match progress.o's.
+$(BUILD)/mmu_bench_main_full.o: mmu_bench_main.c ../../gen/mmu_tests.h progress.h | $(BUILD)
+	$(CC) $(CFLAGS) -DMMU_FULL -c -o $@ $<
 # Display kernel with runtime ScrnRow stride detection (see common.mk
 # VIDEO_VARIANT=auto). Built explicitly here so one make run can link
 # both the fixed-stride and auto payloads.
@@ -216,7 +219,7 @@ $(BUILD)/font_ascii_auto.o: $(COMMON_DISPLAY)/display_1bpp.c | $(BUILD)
 $(BUILD)/mmu_bench_main_harness.o: mmu_bench_main.c ../../gen/mmu_tests.h | $(BUILD)
 	$(CC) $(CFLAGS) -DMMU_FULL -DMMU_MAME_HARNESS -c -o $@ $<
 MMU_HARNESS_OBJS := $(BUILD)/payload_entry_cpu.o \
-                     $(BUILD)/variant_cpu_scsi.o \
+                     $(BUILD)/variant_cpu_scsi.o $(BUILD)/progress.o \
                      $(BUILD)/freestanding.o \
                      $(BUILD)/eject.o \
                      $(BUILD)/recovery_mmu.o \
@@ -289,7 +292,7 @@ $(BUILD)/payload_scsi.elf: $(SCSI_OBJS) $(PAYLOAD_LD)
 	$(LD) $(LDFLAGS) -T $(PAYLOAD_LD) -o $@ $(SCSI_OBJS)
 
 CPU_SCSI_OBJS := $(BUILD)/payload_entry_cpu.o \
-                 $(BUILD)/variant_cpu_scsi.o \
+                 $(BUILD)/variant_cpu_scsi.o $(BUILD)/progress.o \
                  $(BUILD)/bench_main.o \
                  $(BUILD)/jsonl_writer.o \
                  $(BUILD)/freestanding.o \
@@ -303,7 +306,7 @@ $(BUILD)/payload_cpu_scsi.elf: $(CPU_SCSI_OBJS) $(PAYLOAD_LD)
 
 # CPU bench, auto-stride display.
 CPU_SCSI_AUTO_OBJS := $(BUILD)/payload_entry_cpu.o \
-                      $(BUILD)/variant_cpu_scsi.o \
+                      $(BUILD)/variant_cpu_scsi.o $(BUILD)/progress.o \
                       $(BUILD)/bench_main.o \
                       $(BUILD)/jsonl_writer.o \
                       $(BUILD)/freestanding.o \
@@ -317,7 +320,7 @@ $(BUILD)/payload_cpu_scsi_auto.elf: $(CPU_SCSI_AUTO_OBJS) $(PAYLOAD_LD)
 
 # MMU bench payloads: {safe,full} x {fixed-80,auto} display.
 MMU_BASE_OBJS := $(BUILD)/payload_entry_cpu.o \
-                  $(BUILD)/variant_cpu_scsi.o \
+                  $(BUILD)/variant_cpu_scsi.o $(BUILD)/progress.o \
                   $(BUILD)/jsonl_writer.o \
                   $(BUILD)/freestanding.o \
                   $(BUILD)/eject.o \
@@ -328,14 +331,14 @@ $(BUILD)/payload_mmu_scsi.elf: $(MMU_BASE_OBJS) $(BUILD)/mmu_bench_main.o $(BUIL
 	$(LD) $(LDFLAGS) -T $(PAYLOAD_LD) -o $@ $(MMU_BASE_OBJS) $(BUILD)/mmu_bench_main.o $(BUILD)/font_ascii.o
 $(BUILD)/payload_mmu_scsi_auto.elf: $(MMU_BASE_OBJS) $(BUILD)/mmu_bench_main.o $(BUILD)/font_ascii_auto.o $(PAYLOAD_LD)
 	$(LD) $(LDFLAGS) -T $(PAYLOAD_LD) -o $@ $(MMU_BASE_OBJS) $(BUILD)/mmu_bench_main.o $(BUILD)/font_ascii_auto.o
-MMU_FULL_OBJS := $(filter-out $(BUILD)/jsonl_writer.o,$(MMU_BASE_OBJS)) $(BUILD)/jsonl_writer_48k.o
+MMU_FULL_OBJS := $(MMU_BASE_OBJS)
 $(BUILD)/payload_mmu_full_scsi.elf: $(MMU_FULL_OBJS) $(BUILD)/mmu_bench_main_full.o $(BUILD)/font_ascii.o $(PAYLOAD_LD)
 	$(LD) $(LDFLAGS) -T $(PAYLOAD_LD) -o $@ $(MMU_FULL_OBJS) $(BUILD)/mmu_bench_main_full.o $(BUILD)/font_ascii.o
 $(BUILD)/payload_mmu_full_scsi_auto.elf: $(MMU_BASE_OBJS) $(BUILD)/mmu_bench_main_full.o $(BUILD)/font_ascii_auto.o $(PAYLOAD_LD)
 	$(LD) $(LDFLAGS) -T $(PAYLOAD_LD) -o $@ $(MMU_BASE_OBJS) $(BUILD)/mmu_bench_main_full.o $(BUILD)/font_ascii_auto.o
 
 CPU_SCSI_8BPP_OBJS := $(BUILD)/payload_entry_cpu_8bpp.o \
-                      $(BUILD)/variant_cpu_scsi.o \
+                      $(BUILD)/variant_cpu_scsi.o $(BUILD)/progress.o \
                       $(BUILD)/bench_main.o \
                       $(BUILD)/jsonl_writer.o \
                       $(BUILD)/freestanding.o \

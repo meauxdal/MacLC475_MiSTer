@@ -42,6 +42,21 @@
 #include "exc_frame.h"
 #include "../../gen/mmu_tests.h"
 
+/* Crash resume on the all-in-one disk (progress.h): the full build
+ * checkpoints before every row, so a row that hangs a real machine costs
+ * only that row. Not on the Amiga build or the safe build. */
+#if defined(MMU_FULL) && !defined(AMIGA_BENCH)
+#include "progress.h"
+const u32 g_bench_resumable = 1;
+#define PROG_BEGIN(w)    progress_begin(w)
+#define PROG_FIRST()     progress_first_step()
+#define PROG_STEP(w, i)  progress_step((w), (u32)(i))
+#else
+#define PROG_BEGIN(w)    ((void)0)
+#define PROG_FIRST()     0
+#define PROG_STEP(w, i)  ((void)0)
+#endif
+
 /* payload_entry handoff + results window (same contract as the CPU bench). */
 extern volatile i16 g_handoff_refnum;
 extern volatile i16 g_handoff_drive;
@@ -334,11 +349,14 @@ void bench_main(void) {
     g_ctx.refnum = g_handoff_refnum; g_ctx.drive = g_handoff_drive;
     g_ctx.base_offset = g_results_offset; g_ctx.max_bytes = g_results_max_bytes;
     jw_init(w, &g_ctx);
+    PROG_BEGIN(w);
 
     display_wipe(480);
     paint_string(4, 4, "68040 MMU BENCH (Quadra 800)", 40);
 
-    /* reloc header so mmu_diff_corpus.py can normalize addresses. */
+    /* reloc header so mmu_diff_corpus.py can normalize addresses (once:
+     * a resumed run already has it on disk). */
+    if (PROG_FIRST() == 0) {
     jw_putc(w,'{');
     jw_puts(w,"\"reloc\":{\"data\":"); jw_putul(w,(u32)&reloc_scratch[0]);
 #ifdef MMU_FULL
@@ -348,10 +366,21 @@ void bench_main(void) {
     jw_puts(w,",\"p3f\":");  jw_putul(w,(u32)page3f);
 #endif
     jw_puts(w,"}}\n");
+    }
 
-    for (idx = 0; idx < MMU_N_TESTS; idx++) {
+    for (idx = (int)PROG_FIRST(); idx < MMU_N_TESTS; idx++) {
         const MmuTestSpec *t = &g_mmu_tests[idx];
         u32 vec;
+
+        /* Commit the rows so far and record that this one is starting,
+         * under the OS MMU state (restored after every row below). */
+        PROG_STEP(w, idx);
+#ifdef MMU_FULL
+        /* The commit just ran ROM code that PTESTs (MMUSR $31 left
+         * behind); rows that never touch MMUSR must not report that. */
+        asm volatile ("moveq #0,%%d0 \n .short 0x4E7B,0x0805"
+                      ::: "d0", "memory");
+#endif
 
         paint_string(16, 4, "Test ", 5);
         paint_string(16, 16, t->name, 56);
@@ -395,6 +424,11 @@ void bench_main(void) {
         if (t->mmu_live)
             asm volatile(".short 0x4E7A,0x0805 \n movel %%d0,%0"
                          : "=m"(g_mmusr_val) : : "d0","memory");
+        /* Every row starts from the OS's MMU state, so a resumed run
+         * matches an unbroken one and the per-row commit runs on the OS
+         * translation. PFLUSHA drops the row's ATC entries. */
+        mmu_restore(&saved);
+        asm volatile (".short 0xF518" ::: "memory");
         cpusha_bc();   /* invalidate: window reads must see walker writebacks */
 #endif
         n_run++;

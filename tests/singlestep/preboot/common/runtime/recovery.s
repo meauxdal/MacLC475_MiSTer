@@ -171,10 +171,14 @@ install_vbr_done:
     .global use_os_vbr
 use_os_vbr:
     move.l  %a0, -(%sp)
+    | Before install_vbr (crash-resume I/O at payload entry) the VBR is
+    | still the OS's own and orig_vbr is not captured yet: leave it.
+    tst.w   g_vbr_ready
+    beq     1f
     move.l  orig_vbr, %a0
     .short  0x4E7B
     .short  0x8801
-    move.l  (%sp)+, %a0
+1:  move.l  (%sp)+, %a0
     rts
 
     .global use_recovery_vbr

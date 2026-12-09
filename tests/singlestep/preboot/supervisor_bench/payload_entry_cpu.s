@@ -78,6 +78,16 @@ _payload_start:
     moveq   #8, %d0
     bsr.w   draw_string_n_d0
 
+    | --- Crash resume (all-in-one disks): skip suites already done, carry
+    | on after a hang, or stop when nothing is left (progress.c) ---
+    jsr     progress_dispatch
+    tst.l   %d0
+    beq.s   .run_suite
+    subq.l  #1, %d0                       | PROG_CHAIN
+    beq.w   .chain_go
+    bra.w   .hang                         | PROG_ALL_DONE
+
+.run_suite:
     jsr     bench_main
 
     | --- Paint "DONE" at row 92, char column 4 ---
@@ -90,7 +100,10 @@ _payload_start:
     moveq   #3, %d0
     bsr.w   draw_string_n_d0
 
+    jsr     progress_suite_done
+
     | --- Chain to the next suite if the build script patched one in ---
+.chain_go:
     move.l  g_next_offset, %d0
     beq.w   .hang
 
