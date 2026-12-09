@@ -35,3 +35,7 @@ Steps (Windows Python with `machfs`; `unar` from `%LOCALAPPDATA%\Programs\unar`;
 6. `rb-cli fsck LC475_Bench.hda@1` should report no errors.
 
 machfs writes folder Finder info as zeros, so the script sets the invisible flag on `Desktop Folder` and `Trash` itself. It also clears every file's "inited" flag so the Finder registers each bundle in the fresh Desktop DB.
+
+## Reading results back
+
+`decode_bench_results.py` reads the Norton System Info result files and Speedometer machine records the tools save on the disk (pull them off with `rb-cli get --resource-forks separate-rsrc`). MacBench 2.0 and Snooper save plain text. Split the pre-boot disk with `tests/singlestep/gen/split_allinone_results.py` and the kit manifest.
