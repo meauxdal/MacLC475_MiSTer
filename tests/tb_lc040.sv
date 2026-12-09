@@ -171,6 +171,12 @@ module tb_lc040;
         end
         else if (format == 0 && (get32(sp+2) != fp_pc || get16(sp+6) != vector*4))
             $fatal(1, "%s: bad generic F-line frame", label);
+        // address error: the change of flow's own PC (a real LC 475 for
+        // JMP (A0)), the target with bit 0 cleared
+        else if (format == 2 && (get32(sp+2) != fp_pc || get16(sp+6) != 16'h200C ||
+                                 get32(sp+8) != ea))
+            $fatal(1, "%s: bad address-error frame PC=%h fmt=%h addr=%h",
+                   label, get32(sp+2), get16(sp+6), get32(sp+8));
         else if (format == 7 && get32(sp+20) != 'h5000)
             $fatal(1, "%s: bad access-fault address %h", label, get32(sp+20));
         cases++;
@@ -239,6 +245,10 @@ module tb_lc040;
                 run_case("user FSAVE privilege", 0, 0, 0, 8);
             setup(16'hF350, 0, 1); user_mode(16'hF350, 0, 1);
                 run_case("user FRESTORE privilege", 0, 0, 0, 8);
+            setup(16'h4ED0, 0, 1); put32('h402, 32'h5001);
+                run_case("JMP (A0) odd", 'h5000, 0, 2, 3);
+            setup(16'h4EF0, 16'h1000, 2); put32('h402, 32'h5001);
+                run_case("JMP (0,A0,D1.W) odd", 'h5008, 0, 2, 3);
             setup(16'hF23D, 0, 1); run_case("reserved primary", 0, 0, 0);
             setup(16'hF200, 16'h2000, 2); run_case("reserved class", 0, 0, 0);
             setup(16'hF200, 16'h0005, 2); run_case("reserved opmode", 0, 0, 0);

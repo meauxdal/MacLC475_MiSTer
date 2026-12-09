@@ -1524,10 +1524,12 @@ end
 // side effects -- the BSR/JSR push, the RTS/RTR pop -- except that RTE has
 // committed its SR and RTR its CCR.  Bcc and DBcc validate their target
 // taken or not (DBcc before its condition: Dn is left untouched).
-// The frame PC follows gencpu, as the cputest 68040 AE group records it:
-// the instruction, except JMP (opcode + 2; + 6 for the indexed modes), JSR
-// (the odd target: the fault is the fetch there) and the handler fetch of
-// an exception (the vector offset, without VBR).
+// The frame PC is the instruction, except JSR (the odd target: the fault is
+// the fetch there) and the handler fetch of an exception (the vector
+// offset, without VBR).  JMP stacks its own address: a real LC 475
+// (68LC040) does so for JMP (A0) to an odd A0, where gencpu and the
+// cputest 68040 AE group have opcode + 2 (+ 6 for the indexed modes).  The
+// other JMP modes follow (A0) until silicon says otherwise.
 // (Bcc/DBcc: the decoded target, so the check does not wait for the ALU
 // result that decides taken -- that path ends in the register file write
 // enable.  Every other change of flow is unconditional or an FPU one.)
@@ -1544,10 +1546,7 @@ wire        ex_odd  = ex_br && (ex_bdb ? ex_u.target[0] :
 logic [31:0] ex_odd_pc;
 always_comb begin
 	ex_odd_pc = ex_u.pc;
-	if (ex_u.br == BR_EA)
-		ex_odd_pc = ex_u.pc + (((ex_u.imm_b[5:3] == 3'd6) ||
-		                        (ex_u.imm_b[5:0] == 6'o73)) ? 32'd6 : 32'd2);
-	else if ((ex_u.br == BR_B && ex_u.op == OP_MOV) ||
+	if ((ex_u.br == BR_B && ex_u.op == OP_MOV) ||
 	         (ex_u.br == BR_IMM && ex_u.op == OP_MOV && ex_u.imm_b[15:6] == 10'b0100_1110_10))
 		ex_odd_pc = ex_otgt;                 // JSR (JSR_K: the opword in B)
 	else if (ex_u.br == BR_A && ex_u.op == OP_MOV && ex_u.cond == 4'hF)

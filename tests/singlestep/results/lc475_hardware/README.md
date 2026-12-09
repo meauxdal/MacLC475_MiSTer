@@ -16,7 +16,7 @@ Scored with `gen/score_vs_oracle.py --ccr-policy silicon`, real LC 475 as the or
 - fpu: 270 rows, 0 real diffs. Every row but the no-FPU debug row traps vector 11 with a format $4 frame, as on the core; all 269 frames match once the layout delta is applied.
 - saverestore: 8 rows, 0 real diffs, frames match.
 
-One difference the scorer does not flag, because the frame is outside its CPU comparison: `EXC: JMP (A0) where A0=$1801`. Both stack a format $2 frame (vector 3) whose address field is the target with bit 0 cleared, but the stacked PC differs. Silicon stacks the JMP's own address (equal to the row's `trap_state.pc`); the core stacks that address + 2.
+One difference the scorer does not flag, because the frame is outside its CPU comparison: `EXC: JMP (A0) where A0=$1801`. Both stack a format $2 frame (vector 3) whose address field is the target with bit 0 cleared, but the stacked PC differs. Silicon stacks the JMP's own address (equal to the row's `trap_state.pc`); the core stacks that address + 2. The core had followed WinUAE's gencpu and the cputest 68040 AE group (opcode + 2, or + 6 for the indexed modes). The RTL now stacks the JMP's own address for every mode; only (An) is confirmed on silicon, and `tests/tb_lc040.sv` covers (A0) and (d8,A0,Xn). `score_vs_oracle.py` now compares exception frames for cpu and fpu rows (format $7 fields the 68040 leaves undefined are classified `frame-undef`), so it reports this row as the only REAL diff against A64.
 
 ## Benchmark disk
 

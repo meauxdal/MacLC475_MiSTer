@@ -42,6 +42,12 @@ Every mismatch is classified; only REAL diffs fail (exit 1):
             field point at the run's own relocated tables (finding 24);
             descriptor FLAG bytes still compare strictly
   frame     mmu: fault-frame window bytes (contain payload PCs)
+  frame-undef
+            cpu/fpu: a format $7 access-error frame field the 68040 leaves
+            undefined (EA without SSW.CM, a write-back without its V bit,
+            push data). Every other frame word (SR, PC, format/vector,
+            the format's address longs) compares, payload longs with the
+            layout delta
 """
 import argparse
 import json
@@ -161,6 +167,14 @@ def derive_delta(pairs, fields):
                         counts[y - x] = counts.get(y - x, 0) + 1
             elif vo is not None and vo != vc and in_payload(vo):
                 counts[vc - vo] = counts.get(vc - vo, 0) + 1
+        # an exception frame's PC (the fpu rows on an LC040 hold their only
+        # payload addresses there)
+        fo, fc = o.get("frame"), c.get("frame")
+        if fo and fc and len(fo) >= 3 and len(fc) >= 3:
+            x = (fo[1] << 16) | fo[2]
+            y = (fc[1] << 16) | fc[2]
+            if x != y and in_payload(x):
+                counts[y - x] = counts.get(y - x, 0) + 1
     # Trust only deltas seen repeatedly: a real symbol shift recurs across
     # rows; a data coincidence (or a genuine one-off divergence, like an
     # emulator leaving FPIAR unset) must NOT become a mask.
@@ -202,6 +216,72 @@ def ram_bytes(t, row, bo, bc, deltas):
         t.fail(f"{row} ram: unexplained diffs at {bad[:8]}")
     else:
         t.ok()
+
+
+def frame_check(t, row, fo, fc, deltas):
+    """An exception row's stacked frame, as 16-bit words: SR, the PC long,
+    the format/vector word, then the format's extra longs (address, EA,
+    faulted PC). The longs may be payload addresses, so they take the
+    layout delta; SR and format/vector compare exactly."""
+    if fo is None and fc is None:
+        return
+    if fo is None or fc is None or len(fo) != len(fc):
+        t.fail(f"{row} frame: oracle {fo} candidate {fc}")
+        return
+    if len(fo) < 4:
+        scalar(t, row, "frame", fo, fc, set())
+        return
+    long_at = lambda f, i: (f[i] << 16) | f[i + 1]
+    scalar(t, row, "frame.sr", fo[0], fc[0], set())
+    scalar(t, row, "frame.pc", long_at(fo, 1), long_at(fc, 1), deltas)
+    scalar(t, row, "frame.fmtvec", fo[3], fc[3], set())
+    if fo[3] >> 12 == 7 and fc[3] == fo[3] and len(fo) == 30:
+        frame7_check(t, row, fo, fc, deltas, long_at)
+        return
+    for i in range(4, len(fo) - 1, 2):
+        scalar(t, row, f"frame+{2 * i}", long_at(fo, i), long_at(fc, i),
+               deltas)
+    if len(fo) % 2:
+        scalar(t, row, f"frame+{2 * (len(fo) - 1)}", fo[-1], fc[-1], set())
+
+
+def frame7_check(t, row, fo, fc, deltas, long_at):
+    """68040 access-error frame (format $7, 30 words): EA +$08, SSW +$0C,
+    WB3S/WB2S/WB1S +$0E..+$12, FA +$14, then WB3A WB3D WB2A WB2D WB1A WB1D
+    and PD1..PD3 as longs from +$18. The EA is defined only with SSW.CM
+    set, and a write-back's status, address and data only with its V bit
+    (bit 7) set; otherwise they hold whatever the pipeline left there."""
+    def undef(name, vo, vc):
+        if vo == vc:
+            t.ok()
+        else:
+            t.cls("frame-undef", f"{row} {name}: {vo:#x} vs {vc:#x}")
+
+    ssw_o, ssw_c = fo[6], fc[6]
+    scalar(t, row, "frame.ssw", ssw_o, ssw_c, set())
+    ea_o, ea_c = long_at(fo, 4), long_at(fc, 4)
+    if ssw_o & 0x1000:
+        scalar(t, row, "frame.ea", ea_o, ea_c, deltas)
+    else:
+        undef("frame.ea", ea_o, ea_c)
+    scalar(t, row, "frame.fa", long_at(fo, 10), long_at(fc, 10), deltas)
+    # WB3 is word 7 with its address/data at words 12/14, WB2 8 -> 16/18,
+    # WB1 9 -> 20/22 (WB1D doubles as PD0)
+    for n, (s, a) in zip((3, 2, 1), ((7, 12), (8, 16), (9, 20))):
+        vo, vc = fo[s], fc[s]
+        if vo & 0x80 or vc & 0x80:
+            scalar(t, row, f"frame.wb{n}s", vo, vc, set())
+            scalar(t, row, f"frame.wb{n}a", long_at(fo, a), long_at(fc, a),
+                   deltas)
+            scalar(t, row, f"frame.wb{n}d", long_at(fo, a + 2),
+                   long_at(fc, a + 2), deltas)
+        else:
+            undef(f"frame.wb{n}s", vo, vc)
+            undef(f"frame.wb{n}a", long_at(fo, a), long_at(fc, a))
+            undef(f"frame.wb{n}d", long_at(fo, a + 2), long_at(fc, a + 2))
+    # PD1..PD3: push data, meaningful only for a MOVE16/push fault
+    for i in (24, 26, 28):
+        undef(f"frame+{2 * i}", long_at(fo, i), long_at(fc, i))
 
 
 def ccr_check(t, name, vo, vc, policy):
@@ -252,6 +332,7 @@ def score_cpu(oracle, cand, args, t):
                     scalar(t, n, f"{f}{i}", vo, vc, delta)
         if "ram" in so:
             ram_bytes(t, n, so["ram"], sc.get("ram", []), delta)
+        frame_check(t, n, o.get("frame"), c.get("frame"), delta)
     return t.report(len(pairs))
 
 
@@ -281,6 +362,7 @@ def score_fpu(oracle, cand, args, t):
             t.fail(f"{n} fp registers differ")
         else:
             t.ok()
+        frame_check(t, n, o.get("frame"), c.get("frame"), delta)
         scalar(t, n, "fpcr", so.get("fpcr"), sc.get("fpcr"), set())
         scalar(t, n, "fpiar", so.get("fpiar"), sc.get("fpiar"), delta)
         vo, vc = so.get("fpsr"), sc.get("fpsr")
