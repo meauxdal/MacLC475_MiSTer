@@ -1,6 +1,6 @@
 # Real LC 475 test kit (plan)
 
-A tester has several real Macintosh LC 475s and will run tests for us. This plan says what we send them, what we want back, and how each result feeds the core. Status: first kit assembled (pre-boot disk plus a benchmark disk with four tools, each in two versions); see [tests/kit/README.md](../tests/kit/README.md) for how it is built and [the tester procedure](../tests/kit/TESTER_PROCEDURE.txt). First kit came back on 2026-12-09 from one unit; results and the comparison with the core are in [tests/singlestep/results/lc475_hardware](../tests/singlestep/results/lc475_hardware/README.md).
+A tester has several real Macintosh LC 475s and will run tests for us. This plan says what we send them, what we want back, and how each result feeds the core. Status: first kit assembled (pre-boot disk plus a benchmark disk with four tools, each in two versions); see [tests/kit/README.md](../tests/kit/README.md) for how it is built and [the tester procedure](../tests/kit/TESTER_PROCEDURE.txt). First kit came back on 2026-12-09 from one unit, and kit 2's pre-boot disk the same day (all seven suites); results and the comparison with the core are in [tests/singlestep/results/lc475_hardware](../tests/singlestep/results/lc475_hardware/README.md).
 
 ## Principles
 

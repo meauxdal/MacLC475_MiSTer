@@ -45,3 +45,50 @@ Norton System Info 3.1.3 (`LC475_SysInfo`), raw subtest rates (higher is faster)
 | Search | 1.663 | 0.814 | | Scrolling | 9.873 | 1.098 |
 
 The register-only tests (Function, Bit Shifts, Branches) match within a few percent, so the core's clock and ALU timing are right. The gap is in memory traffic: block moves, memory read/write, the Instruction test and the large CopyBits all run at 0.6 to 0.8 of real hardware. Real Disk (12 subtests) and FPU (18 subtests, software FPU) figures are recorded too; the core did not run those.
+
+## Kit 2 pre-boot disk
+
+Returned 2026-12-09 as `refs/LC475 Test Kit/LC475_PreBoot_Tests_results.hda` (the whole 512 MB card, SHA-256 `d7e04f73…`; ignored by git). The disk is kit 2's crash-resume build (boot checksum `261CC720`). Split with `gen/split_allinone_results.py` and `kit2/_for_us/2_LC475_PreBoot_Tests.manifest.json` into `*_hardware_lc475_kit2_2026-12-09.jsonl` and `progress_hardware_lc475_kit2_2026-12-09.json`. Nothing says which unit ran it; its ID row shows 36 MB, as unit A had.
+
+All seven suites finished in one boot with no hang, so the crash-resume path was never needed: cpu 730 rows, fpu 270, saverestore 8, timing 413, integration 1328, mmu_full 25, hw 69. The comparison set is the core's run of the same disk, `results/lc475_core/*_core_A71_kit2_2026-12-09.jsonl` (100 MB RAM, 1 MB VRAM).
+
+### cpu, fpu, saverestore, integration, mmu_full
+
+`score_vs_oracle.py --ccr-policy silicon`, real hardware as the oracle: fpu, saverestore and integration have 0 real diffs. mmu_full's only real diffs are SRP in the four PFLUSH rows (`$023FFA00` against `$063FFA00`), which follows the RAM size.
+
+cpu: the 717 old rows match. The 13 odd-target change-of-flow rows all take vector 3 on silicon, with a format $2 frame whose address is the target with bit 0 cleared and whose PC is **the faulting instruction's own address in every case**. The scorer reports 3 real diffs, but it derives a spurious +2 layout delta from the JMP frame PCs here (the two runs are the same image and every `trap_state.pc` agrees), which hides three more. Read directly, A71 differs from silicon in six rows:
+
+| Row | Silicon frame PC | A71 |
+|---|---|---|
+| JMP (A0), JMP (1,A0), JMP (1,PC) | own address | own + 2 |
+| JMP (0,A0,D1.W) | own address | own + 6 |
+| JSR (A0) to `$1801` | own address | the odd target |
+| JSR (1,PC) | own address | the odd target |
+
+A71 predates `a7ccee4`, which makes every JMP mode stack its own address; silicon now confirms that for (An), (d16,An), (d8,An,Xn) and (d16,PC). JSR is still wrong in the current RTL: `ap68040_backend.sv` stacks the odd target for JSR. In both JSR rows silicon leaves A7 unchanged, as the core does. BSR, BRA, Bcc taken, DBcc taken and RTS already match.
+
+`BNE.B *+3` not taken faults on silicon too (vector 3, PC = the BNE, address = its odd target): a 68LC040 validates a Bcc target whether or not the branch is taken, as the core does. The row's label ("no fault") is wrong, not the core.
+
+### timing
+
+`gen/compare_timing.py` (cycles per unit, real against A71). Over the 200 measurable rows per mode, the core is 1.09x real in write-through (81 rows more than 12% slower, 31 faster) and 1.01x in copyback (42 slower, 27 faster). The empty-marker overhead reads 0.00 on silicon in write-through but 1.99 on the core. Real hardware answers most of the open questions from the core's A64 notes in `results/lc475_core/README.md`:
+
+- Write-through stores: real 5 cycles (core 6). Read-modify-write (`ADD.L D0,(A0)`, `ADDQ.L #1,(A0)`): real 7 (core 14). Store then load of the same long word: real 8 (core 16). `BCHG #3,(A0)`: real 9 (core 14). `MOVE.L D0,-(A7)` / `MOVE.L (A7)+,D0`: real 8 (core 16). These are the biggest gaps and match the Norton memory-traffic deficit.
+- Copyback store miss with write-allocate: real 17.5 cycles (core 28-32). Read miss line fill: real 12.4 (core 14). MOVE16 RAM to RAM real 11-12 (core 15-16); to VRAM real 9.4-10 (core 15-16).
+- Exceptions: TRAP #0 / RTE real 52 in write-through, 34 in copyback (core 65, 39); A-line / RTE real 65 (core 82). MOVEM.L 14 registers out and back real 91 (core 107).
+- `sort line partition`, a whole-program row: real 45.9k / 42.9k cycles (wt / cb), core 63.3k / 60.3k, so the core is about 1.38x slower there.
+- VRAM reads real 5.2 cycles (core 6-7); RAM to VRAM long-word copies real 5.7 (core 5.0).
+- Where silicon is slower than the core: an address-register write costs about one cycle more than the UM says (ADDA.L 3, SUBA.L and MOVEA.L 2, MOVEA.W 3; core matches the UM), a taken BNE.S is 4 (core 2), BNE not taken in a row 4 (core 3), `DBRA` loop 4 (core 3), `MOVEA.L (A0),A0` pointer chase 2-3 in copyback. NOP is 8, as the UM says (core 12). EXG D0,D1 is 1 (core 3). In copyback BSR/RTS is 9-10 and JSR (xxx).L/RTS 10.6 (core 7-8). `MOVEQ #7,D0 / DBRA D0,itself` is 37 (core 29).
+
+### hw
+
+`gen/compare_hw.py`. The ROM answers alike (Gestalt `mach` 89, `proc` 5, `mmu ` 4, ROM checksum and header, BoxFlag). Differences from the core:
+
+- RAM space: physical reads answer up to `$022FFFFC`; `$023FFFFC` and every megabyte through `$3FFFFFFF` bus-error. The core never bus-errors in `$00-$3F` and reads 0 past its RAM. Why the 36th megabyte faults at +$FFFFC is open (bank layout of 4 MB on board plus a 32 MB SIMM).
+- `$50-$5F` I/O space: on silicon the read at +$FFFFC of every megabyte bus-errors through `$5EFFFFFC`, and in `$5F` only `$5FFFFFFC` (the ID register) answers. The core answers everywhere in `$50-$5F`.
+- I/O page walk (+$FFC of each 4 KB page): silicon bus-errors on `$50004000-$50007FFF`, `$5000A000-$5000BFFF`, `$5000F000`, `$50010000-$50013FFF`, `$50016000-$50017FFF`, `$5001A000-$5001DFFF` and every page from `$50020000` to the end of the walk at `$5003FFFF`. Pages `$50008000`, `$50009000` and `$5000E000` read `$FF`, `$50018000` and `$50019000` read `$22`, SWIM2 at `$5001E000`/`$5001F000` reads `$2E` (core `$CE`). The core answers 0 on every page.
+- VRAM: this unit has 512 KB. `$F9000000-$F907FFFF` stores; `$F9080000-$F90FFFFF` answers `$FFFFFFFF` without storing; `$F9100000` and up bus-error (the core's 1 MB mirrors once through `$F91FFFFF`). In the 16 MB map, `$F90-$F97` megabytes 1-7 bus-error and DAFB answers in `$F98-$F9B`.
+- DAFB, MEMCjr, Swatch, clock generator and RAMDAC register reads float in the upper bits on silicon (`$300FFFxx`, `$FFFFFFxx`) where the core returns zero-extended values; the low bits also differ in many registers. DAFB register 15 (`$F980003C`) and 47 (`$F98000BC`) bus-error on silicon.
+- The I/O config words at `$50018000` read nonzero in most words on silicon; the core returns 0 apart from words 0 and 2.
+- VIA1 port A (ORA, no handshake) reads `$F7` on silicon against `$32` on the core.
+- Ticks: VIA1 CA1 13020-13029 ticks (60.15 Hz) on both. The DAFB VBL status bit and VIA2 CA1 never changed on silicon during the probe (0 samples); the core saw 9 of each at 59.94 Hz.
