@@ -1,8 +1,10 @@
 # Real LC 475 results from the tester kit
 
-First returned kit, 2026-12-09, one machine ("unit A"; the tester's photos and answers are not here yet). The two returned card images are in `refs/LC475 Test Kit/` (ignored by git): `LC475_AutoTests_result.hda` (the pre-boot disk, unchanged, SHA-256 `dace7645…`) and `LC475_Benchmarks_result.hda` (the user's trimmed benchmark disk: MacBench 2.0, Snooper 2.0, Speedometer 4.02 and Norton System Info 3.1.3 on the desktop, with the core's own run of each already on the disk for comparison).
+First returned kit, 2026-12-09, one machine ("unit A"). The tester returned only the two card images: no photos and no answers to the kit's questions, so everything known about the machine comes from what the tools saved. The two returned card images are in `refs/LC475 Test Kit/` (ignored by git): `LC475_AutoTests_result.hda` (the pre-boot disk, unchanged, SHA-256 `dace7645…`) and `LC475_Benchmarks_result.hda` (the user's trimmed benchmark disk: MacBench 2.0, Snooper 2.0, Speedometer 4.02 and Norton System Info 3.1.3 on the desktop, with the core's own run of each already on the disk for comparison).
 
-What the disks say about the machine: Macintosh LC 475, 68LC040 (no FPU, FNOP traps), ROM `$067C` 1 MB, 36 MB RAM, 512 KB VRAM, 640x480 at 8 bits, System 7.5.5 with AppleTalk active, boot disk an ATA CF card ("CF 512MB", rev 2007) behind the AztecMonster.
+What the disks say about the machine: Macintosh LC 475, 68LC040 (no FPU, FNOP traps), ROM `$067C` 1 MB, 36 MB RAM, 512 KB VRAM, 640x480 at 8 bits, System 7.5.5 with AppleTalk active, boot disk an ATA CF card ("CF 512MB", rev 2007) behind the AztecMonster. The 36 MB is the 4 MB on the board plus a 32 MB SIMM in the single slot, which is the LC 475's maximum. Snooper sees an ISO ADB Keyboard II and a mouse, so this is likely a European unit.
+
+The Norton file stores the full Gestalt table (selector + 4-byte value pairs in its resource fork, starting at `addr`). The real table and the core's (`nsi313/MacLC475_20261209`) are identical, including `mach` 89, `hdwr` `$01A0081B`, `ram ` 36 MB, `lram` `$023F4C00`, `romv` `$067C`, `proc` 5, `mmu ` 4 and `fpu ` 0, apart from three entries that come from settings and peripherals: `atlk` (AppleTalk 60 real, 0 on the core, which had AppleTalk off), `ppc ` (`$1002` against `$1000`, which follows AppleTalk) and `kbd ` (11 = ISO Keyboard II real, 4 = Extended Keyboard on the core).
 
 ## Pre-boot disk
 
@@ -18,7 +20,7 @@ One difference the scorer does not flag, because the frame is outside its CPU co
 
 ## Benchmark disk
 
-Decoded with `tests/kit/decode_bench_results.py` from the files the tester saved (no screenshots came back). The core's comparison runs are the ones the user saved on the kit disk before sending it (MacBench and Norton files dated 2026-12-09, probably build A71). Settings differ: the core ran with AppleTalk off and a 128K disk cache and 1 MB VRAM.
+Decoded with `tests/kit/decode_bench_results.py` from the files the tester saved (no screenshots came back). The core's comparison runs are the ones the user saved on the kit disk before sending it (MacBench and Norton files dated 2026-12-09, build A71 (confirmed by the user)). Settings differ: the core ran with AppleTalk off and a 128K disk cache and 1 MB VRAM.
 
 MacBench 2.0 (desktop file `LC475`): Processor 7.10, Floating Point 0.84, Video Mix 8.89. Core: 6.33, 0.77, 7.76 (0.89, 0.92, 0.87 of real). Disk and CD tests not run.
 
