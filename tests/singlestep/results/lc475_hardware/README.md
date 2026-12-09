@@ -65,7 +65,7 @@ cpu: the 717 old rows match. The 13 odd-target change-of-flow rows all take vect
 | JSR (A0) to `$1801` | own address | the odd target |
 | JSR (1,PC) | own address | the odd target |
 
-A71 predates `a7ccee4`, which makes every JMP mode stack its own address; silicon now confirms that for (An), (d16,An), (d8,An,Xn) and (d16,PC). JSR is still wrong in the current RTL: `ap68040_backend.sv` stacks the odd target for JSR. In both JSR rows silicon leaves A7 unchanged, as the core does. BSR, BRA, Bcc taken, DBcc taken and RTS already match.
+A71 predates `a7ccee4`, which makes every JMP mode stack its own address; silicon now confirms that for (An), (d16,An), (d8,An,Xn) and (d16,PC). A71 also stacks the odd target for JSR; the RTL now stacks the JSR's own address in every mode, and `tests/tb_lc040.sv` covers JSR (A0) and (d16,PC). In both JSR rows silicon leaves A7 unchanged, as the core does. BSR, BRA, Bcc taken, DBcc taken and RTS already match.
 
 `BNE.B *+3` not taken faults on silicon too (vector 3, PC = the BNE, address = its odd target): a 68LC040 validates a Bcc target whether or not the branch is taken, as the core does. The row's label ("no fault") is wrong, not the core.
 
