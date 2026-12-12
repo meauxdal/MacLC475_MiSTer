@@ -53,6 +53,14 @@ module sdram #(
 	input      [15:0] din,         // data input from cpu
 	input             wr,          // request write
 	input       [1:0] bs,          // bit1 - write high byte, bit0 - write low byte, Ignored while reading.
+	// A write is a longword (2026-12-12): din/bs at the even word addr,
+	// din_lo/bs_lo at the word after it, issued as two WRITEs back to back.
+	// wr_done is high in the clock the second one goes out; a page-hit write
+	// presented the clock after it is taken without passing through IDLE,
+	// so queued longwords stream at three clocks each.
+	input      [15:0] din_lo,
+	input       [1:0] bs_lo,
+	output            wr_done,
 	input             rd,          // request read
 	output reg        ready,
 	input             refresh,
@@ -140,6 +148,7 @@ localparam STATE_FPRE_RAS  = 23;
 localparam STATE_CPPRE_RAS = 24;
 localparam STATE_FPRE_4    = 25;
 localparam STATE_CPPRE_4   = 26;
+localparam STATE_WR2       = 27;
 
 
 // These live at module scope rather than inside the always block below.  As
@@ -159,6 +168,8 @@ reg  [1:0] saved_bank;
 reg [12:0] saved_row;
 reg        saved_chip;
 reg [15:0] saved_data;
+reg [15:0] saved_data_lo;
+reg  [1:0] saved_bs_lo;
 reg  [8:0] cpcnt;
 reg        old_cpreq = 0;
 reg  [4:0] state = STATE_STARTUP;
@@ -188,6 +199,7 @@ wire  [2:0] saved_bank_idx = {saved_chip, saved_bank};
 // before them is a read that can be continued without a gap
 assign rd_cont = SDRAM_EN && (state == STATE_RDWAIT) && (rd_age == 4'd7) && (cas_addr[8:3] != 6'h3F);
 wire rd_go = rd_cont && rd_more;
+assign wr_done = SDRAM_EN && (state == STATE_WR2);
 
 wire req_page_hit = row_open[req_bank_idx] && open_row[req_bank_idx] == req_row;
 wire req_tras_ok  = bank_tras_ready[req_bank_idx];
@@ -286,7 +298,24 @@ always @(posedge clk) begin
 			STATE_IDLE_4: state <= STATE_IDLE_3;
 			STATE_IDLE_3: state <= STATE_IDLE_2;
 			STATE_IDLE_2: state <= STATE_IDLE_1;
-			STATE_IDLE_1: state <= STATE_IDLE;
+			// After a write (saved_wr): the next longword, if it is in the open
+			// row and no refresh is due, goes straight to its WRITEs.  Only a
+			// page hit, so nothing here needs tWR before a PRECHARGE, and only
+			// after a write, so DQ is never turned around from a read.
+			STATE_IDLE_1: begin
+				if (saved_wr && sel && wr && !(refresh ^ refresh_old) && req_page_hit) begin
+					{cas_addr[12:9],saved_bank,saved_row,cas_addr[8:0]} <= {~bs, 1'b0, addr[25:1]};
+					chip          <= addr[26];
+					saved_chip    <= addr[26];
+					saved_data    <= din;
+					saved_data_lo <= din_lo;
+					saved_bs_lo   <= bs_lo;
+					ready         <= 0;
+					SDRAM_BA      <= req_bank;
+					state         <= STATE_RW;
+				end
+				else state <= STATE_IDLE;
+			end
 
 			STATE_IDLE: begin
 				if (refresh ^ refresh_old) begin
@@ -314,6 +343,8 @@ always @(posedge clk) begin
 					chip       <= addr[26];
 					saved_chip <= addr[26];
 					saved_data <= din;
+					saved_data_lo <= din_lo;
+					saved_bs_lo   <= bs_lo;
 					saved_wr   <= wr;
 					ready      <= 0;
 					if (req_page_hit) begin
@@ -460,14 +491,13 @@ always @(posedge clk) begin
 
 			STATE_WAIT: state <= STATE_RW;
 			STATE_RW: begin
-				state         <= saved_wr ? STATE_IDLE_1 : STATE_RDWAIT;
+				state         <= saved_wr ? STATE_WR2 : STATE_RDWAIT;
 				SDRAM_BA      <= saved_bank;
 				SDRAM_A       <= cas_addr;
 				if(saved_wr) begin
 					command    <= CMD_WRITE;
 					dq_out     <= saved_data;
 					dq_oe      <= 1;
-					ready      <= 1;
 				end
 				else begin
 					command    <= CMD_READ;
@@ -499,6 +529,17 @@ always @(posedge clk) begin
 					read_tail <= read_tail - 1'b1;
 					if (read_tail == 1) state <= STATE_IDLE_1;
 				end
+			end
+
+			// the longword's second word, in the next column
+			STATE_WR2: begin
+				state      <= STATE_IDLE_1;
+				command    <= CMD_WRITE;
+				SDRAM_BA   <= saved_bank;
+				SDRAM_A    <= {~saved_bs_lo, cas_addr[10:1], 1'b1};
+				dq_out     <= saved_data_lo;
+				dq_oe      <= 1;
+				ready      <= 1;
 			end
 
 			STATE_WAITCP: state <= STATE_CP;

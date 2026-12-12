@@ -372,6 +372,16 @@ always @(posedge SDRAM_CLK) begin : sd_chip
     else sd_drive_en <= 0;
     cmd = {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE};
     bi  = {SDRAM_nCS, SDRAM_BA};     // rank = nCS (inverted for rank 1)
+    // +TRACE_CMD: every chip command in the profile's trace window
+    // (+TRACE_VRAM_RD +TRACE_CASE=n), with the controller's state
+    if ($test$plusargs("TRACE_CMD") && $test$plusargs("TRACE_VRAM_RD") && profile_active &&
+        dut.cpu_instruction_pc >= profile_start[trace_case] - 12 &&
+        dut.cpu_instruction_pc <= profile_end[trace_case] && trace_left < trace_len && profile_cycles >= trace_from &&
+        !sdr_init && cmd != 3'b111)
+        $display("TRACEC %0d.%0d %s b%0d a=%h st=%0d", profile_cycles, sd_edge % 3,
+                 cmd == 3'b011 ? "ACT " : cmd == 3'b010 ? "PRE " : cmd == 3'b001 ? "REF " :
+                 cmd == 3'b101 ? "READ" : cmd == 3'b100 ? "WRIT" : "??? ",
+                 bi, SDRAM_A, sdr.sdram.state);
     if (!sdr_init) case (cmd)
         3'b011: begin                // ACTIVE
             if (sd_open[bi]) $fatal(1, "SDRAM model: ACTIVE on open bank %0d", bi);
@@ -428,7 +438,7 @@ end
 always @(posedge clk)
     if ($test$plusargs("TRACE_SDR") && $test$plusargs("TRACE_VRAM_RD") && profile_active &&
         dut.cpu_instruction_pc >= profile_start[trace_case] - 12 &&
-        dut.cpu_instruction_pc <= profile_end[trace_case] && trace_left < 120)
+        dut.cpu_instruction_pc <= profile_end[trace_case] && trace_left < trace_len && profile_cycles >= trace_from)
         $display("TRACES %0d flp=%0d breq=%b back=%b rbusy=%b pend=%b lv=%b ltag=%h tailw=%b wq=%0d/%0d",
                  profile_cycles, flp.state, sdr_beat_req, sdr_beat_ack, sdr.rbusy,
                  sdr_line_pending, ln_valid, ln_tag, dut.bus_tail_wait, sdr.wq_wp, sdr.wq_rp_sys);

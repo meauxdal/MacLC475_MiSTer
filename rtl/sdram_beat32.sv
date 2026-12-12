@@ -10,7 +10,9 @@
 //    this bridge; later reads from that line complete without another SDRAM
 //    command.  This matches the AP68040 cache's four-beat refill pattern and
 //    removes three serialized clk_sys/clk_ram handshakes per cache miss.
-//    Writes still take two accesses; NO_WRITE_BURST=1 in the mode register.
+//    A write is one controller access: its two words go out as WRITEs back
+//    to back, and queued longwords in an open row follow at three clk_ram
+//    each (2026-12-12; NO_WRITE_BURST=1 still, no burst writes).
 //
 //  * THE RELATED CLOCKS USE TIMED HALF-CYCLE HANDOFFS.  clk_sys and clk_ram
 //    are phase-aligned 1:3 outputs of the same PLL.  Capturing the request and
@@ -21,9 +23,10 @@
 //  * WRITES ARE POSTED, THROUGH AN EIGHT-ENTRY FIFO.  A write is acknowledged
 //    as it enters the FIFO (from the beat port, or from the registered push
 //    port lc475 drives straight from the store buffer), and clk_ram
-//    drains the FIFO back to back.  A read starts only once the FIFO is
-//    empty, and clk_ram also drains queued writes before it takes a read,
-//    so a read always sees every earlier write.  Before 2026-09-23 a posted
+//    drains the FIFO back to back.  A read starts once the FIFO is empty,
+//    or at once if nothing queued is in its line (2026-12-12; not VRAM),
+//    and clk_ram takes it ahead of the queue, so a read always sees every
+//    earlier write to its line.  Before 2026-09-23 a posted
 //    write held `busy` through its whole drain and the machine's service
 //    FSM through its registered completion: ~6 clk_sys a store, which is
 //    what bounded Whetstone on hardware.
@@ -181,7 +184,8 @@ reg        r_we;
 reg        fill_pending = 0;
 wire wq_full;
 reg [3:0] wq_wp = 0;
-reg [3:0] wq_rp = 0;
+reg [3:0] wq_rp = 0;                 // clk_ram: retired (in the chip)
+reg [3:0] wq_ip = 0;                 // clk_ram: issued to the controller
 wire [60:0] wq_q;
 wire wq_push_bus = !init && !wp_valid && req && we && !rbusy && !ack && !fill_pending && !wq_full;
 wire wq_push = !init && (wp_valid || wq_push_bus);
@@ -197,7 +201,7 @@ reg [60:0] wq_mem_model [0:7];
 integer wq_model_i;
 initial for (wq_model_i = 0; wq_model_i < 8; wq_model_i = wq_model_i + 1) wq_mem_model[wq_model_i] = 61'd0;
 always @(posedge clk_sys) if (wq_push) wq_mem_model[wq_wp[2:0]] <= wq_push_data;
-assign wq_q = wq_mem_model[wq_rp[2:0]];
+assign wq_q = wq_mem_model[wq_ip[2:0]];
 `else
 altdpram #(
     .width(61), .widthad(3), .numwords(8),
@@ -210,7 +214,7 @@ altdpram #(
 ) wq_mem (
     .wren(wq_push), .data(wq_push_data), .wraddress(wq_wp[2:0]),
     .inclock(clk_sys), .inclocken(1'b1),
-    .rden(1'b1), .rdaddress(wq_rp[2:0]),
+    .rden(1'b1), .rdaddress(wq_ip[2:0]),
     .wraddressstall(1'b0), .rdaddressstall(1'b0), .byteena(1'b1),
     .outclock(1'b1), .outclocken(1'b1), .aclr(1'b0), .sclr(1'b0), .q(wq_q)
 );
@@ -231,7 +235,31 @@ wire  [3:0] wq_used  = wq_wp - wq_rp_sys;
 assign wq_room = (wq_used <= 4'd6);
 assign busy = rbusy || !wq_empty;
 
-// ---- clk_ram side: one burst read, or two 16-bit writes ----------------
+// A read may pass queued writes to other lines (2026-12-12).  It used to wait
+// for the whole queue to drain: a fill right after a CPUSHA push or a run of
+// write-through stores sat behind up to eight longwords of writes.
+// wq_tag keeps each slot's line beside the MLAB.  A slot counts as queued
+// from its push until wq_rp_sys passes it, which is never earlier than it
+// is in the chip.  A read whose line no queued slot holds needs nothing
+// queued, and clk_ram takes it ahead of the queue.  VRAM reads keep
+// waiting: rtl/vram_rcache.sv takes their fill (and the streamed line
+// after it) as memory with no write queued.
+reg  [26:4] wq_tag [0:7];
+integer     wq_tag_i, wq_tag_j;
+initial for (wq_tag_j = 0; wq_tag_j < 8; wq_tag_j = wq_tag_j + 1) wq_tag[wq_tag_j] = 0;
+always @(posedge clk_sys) if (wq_push) wq_tag[wq_wp[2:0]] <= wp_valid ? wp_addr[26:4] : addr[26:4];
+reg   [7:0] wq_hit;
+reg   [2:0] wq_slot_age;
+always @(*) begin
+	for (wq_tag_i = 0; wq_tag_i < 8; wq_tag_i = wq_tag_i + 1) begin
+		wq_slot_age     = 3'(wq_tag_i) - wq_rp_sys[2:0];
+		wq_hit[wq_tag_i] = ({1'b0, wq_slot_age} < wq_used) && (wq_tag[wq_tag_i] == addr[26:4]);
+	end
+end
+wire rd_vram  = (PF_EN != 0) && (addr[26:20] == PF_TAG);
+wire rd_clear = wq_empty || (wq_hit == 8'd0 && !rd_vram);
+
+// ---- clk_ram side: one burst read, or a longword write -----------------
 reg        req_seen = 0;
 reg        busy_r   = 0;
 // The request fields the controller consumes, re-registered on clk_ram when
@@ -243,7 +271,6 @@ reg [26:2] a_ram  = 0;
 reg [31:0] d_ram  = 0;
 reg  [3:0] be_ram = 0;
 reg        we_ram = 0;
-reg        acc      = 0;             // write half: 0 = high word, 1 = low
 reg        wq_act   = 0;             // clk_ram: the access in flight is a FIFO write
 reg        rd_burst = 0;
 reg  [2:0] rd_word  = 0;
@@ -378,7 +405,7 @@ always @(posedge clk_sys) begin
 		line_valid <= 0;
 		ack        <= 1;
 	end
-	else if (!init && req && !wp_valid && !we && !rbusy && !ack && !fill_pending && wq_empty) begin
+	else if (!init && req && !wp_valid && !we && !rbusy && !ack && !fill_pending && rd_clear) begin
 		r_addr  <= addr;
 		r_wdata <= wdata;
 		r_be    <= be;
@@ -416,6 +443,7 @@ end
 wire rd = busy_r && !we_ram && !rd_burst;
 wire wr = busy_r &&  we_ram;
 wire rd_cont;                        // the controller can stream the next 16 bytes now
+wire wr_done;                        // the controller issues a write's second WRITE now
 
 wire [1:0] rd_slot = a_ram[3:2] + rd_word[2:1];
 
@@ -426,7 +454,7 @@ wire [1:0] rd_slot = a_ram[3:2] + rd_word[2:1];
 // The scanout sees a new CPU request a clock late, which costs at most one
 // burst when the two arrive together.
 reg    cpu_waits = 0;
-always @(posedge clk_ram) cpu_waits <= (wq_wp_handoff != wq_rp) || (req_handoff != req_seen);
+always @(posedge clk_ram) cpu_waits <= (wq_wp_handoff != wq_ip) || (req_handoff != req_seen);
 wire   sc_start  = !busy_r && sc_req && (sc_urgent || !cpu_waits);
 // streamed: the scanout's next 16 bytes, on the same terms
 wire   sc_cont   = rd_cont && sc_act && sc_req && (sc_addr == sc_next) && (sc_urgent || !cpu_waits);
@@ -514,7 +542,6 @@ always @(posedge clk_ram) begin
 		if (sc_take) begin
 			// the scanout: when nothing of the CPU's waits, or first when
 			// its line is running late
-			acc      <= 0;
 			rd_word  <= 0;
 			busy_r   <= 1;
 			sc_act   <= 1;
@@ -522,19 +549,11 @@ always @(posedge clk_ram) begin
 			a_ram    <= {sc_addr, 2'b00};
 			we_ram   <= 0;
 		end
-		else if (wq_wp_handoff != wq_rp) begin
-			acc      <= 0;
-			rd_word  <= 0;
-			busy_r   <= 1;
-			wq_act   <= 1;
-			a_ram    <= wq_q[60:36];
-			d_ram    <= wq_q[35:4];
-			be_ram   <= wq_q[3:0];
-			we_ram   <= 1;
-		end
+		// a read goes ahead of queued writes: clk_sys launched it only with
+		// the FIFO empty or holding nothing of its line (rd_clear), and a
+		// write pushed after the launch comes after it in program order
 		else if (req_handoff != req_seen) begin
 			req_seen <= req_handoff;
-			acc      <= 0;
 			rd_word  <= 0;
 			busy_r   <= 1;
 			a_ram    <= r_addr;
@@ -545,23 +564,40 @@ always @(posedge clk_ram) begin
 			pf_go    <= (PF_EN != 0) && !r_we && (r_addr[26:20] == PF_TAG) && (r_addr[9:4] != 6'h3F);
 			pf_was   <= (PF_EN != 0) && !r_we && (r_addr[26:20] == PF_TAG) && (r_addr[9:4] != 6'h3F);
 		end
+		else if (wq_wp_handoff != wq_ip) begin
+			rd_word  <= 0;
+			busy_r   <= 1;
+			wq_act   <= 1;
+			wq_ip    <= wq_ip + 4'd1;
+			a_ram    <= wq_q[60:36];
+			d_ram    <= wq_q[35:4];
+			be_ram   <= wq_q[3:0];
+			we_ram   <= 1;
+		end
 	end
-	else if (ready && !ready_d) begin
-		if (!we_ram) begin
-			if (sc_act) sc_hi <= dout;
-			else line_hold[a_ram[3:2]][31:16] <= dout;
-			rd_word  <= 1;
-			rd_burst <= 1;
+	else if (we_ram && wr_done) begin
+		// the longword's second WRITE goes out at this edge: it is in the
+		// chip.  The next queued longword is handed over at once, so the
+		// controller can take it in IDLE_1, unless a CPU read waits (it goes
+		// first) or the scanout is late.
+		if (wq_act) wq_rp <= wq_rp + 4'd1;   // the slot is free once it is in the chip
+		else ack_tgl <= ~ack_tgl;
+		if (wq_act && wq_wp_handoff != wq_ip && req_handoff == req_seen && !(sc_req && sc_urgent)) begin
+			wq_ip  <= wq_ip + 4'd1;
+			a_ram  <= wq_q[60:36];
+			d_ram  <= wq_q[35:4];
+			be_ram <= wq_q[3:0];
 		end
-		else if (!acc) acc <= 1;     // second half of the write
 		else begin
-			busy_r  <= 0;
-			if (wq_act) begin
-				wq_act <= 0;
-				wq_rp  <= wq_rp + 4'd1;   // the slot is free once it is in the chip
-			end
-			else ack_tgl <= ~ack_tgl;
+			busy_r <= 0;
+			wq_act <= 0;
 		end
+	end
+	else if (ready && !ready_d && !we_ram) begin
+		if (sc_act) sc_hi <= dout;
+		else line_hold[a_ram[3:2]][31:16] <= dout;
+		rd_word  <= 1;
+		rd_burst <= 1;
 	end
 end
 
@@ -584,11 +620,14 @@ sdram #(.CLK_HZ(RAM_CLK_HZ)) sdram
 	.SDRAM_CLK (SDRAM_CLK),
 
 	.sel       (1'b1),
-	.addr      ({a_ram, acc}),           // word address; acc picks the half
+	.addr      ({a_ram, 1'b0}),          // word address of the high word
 	.dout      (dout),
-	.din       (acc ? d_ram[15:0] : d_ram[31:16]),
+	.din       (d_ram[31:16]),
+	.din_lo    (d_ram[15:0]),
 	.wr        (wr),
-	.bs        (acc ? be_ram[1:0] : be_ram[3:2]),
+	.bs        (be_ram[3:2]),
+	.bs_lo     (be_ram[1:0]),
+	.wr_done   (wr_done),
 	.rd        (rd),
 	.ready     (ready),
 	.refresh   (refresh),

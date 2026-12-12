@@ -109,11 +109,17 @@ always @(posedge clk)
 // (+TRACE_CASE=n, default 7, the masked update; first run only)
 integer trace_left = 0, trace_case = 7;
 initial void'($value$plusargs("TRACE_CASE=%d", trace_case));
+// +TRACE_FROM=n: start at profile cycle n; +TRACE_LEN=n clocks (default 120)
+integer trace_from = 0, trace_len = 120;
+initial begin
+    void'($value$plusargs("TRACE_FROM=%d", trace_from));
+    void'($value$plusargs("TRACE_LEN=%d", trace_len));
+end
 always @(posedge clk) begin
     if ($test$plusargs("TRACE_VRAM_RD") && profile_active && profile_name[trace_case] != "" &&
         dut.cpu_instruction_pc >= profile_start[trace_case] - 12 &&
         dut.cpu_instruction_pc <= profile_end[trace_case] &&
-        trace_left < 120) begin
+        trace_left < trace_len && profile_cycles >= trace_from) begin
         trace_left++;
         $display("TRACE %0d pc=%h e=%s biu=%s ts=%b ta=%b breq=%b back=%b bw=%b ba=%h svc=%0d mreq=%b mack=%b vwp=%b wp=%b mw=%b",
                  profile_cycles, dut.cpu_instruction_pc, dut.cpu.cpu.dmu.e_st.name(),
