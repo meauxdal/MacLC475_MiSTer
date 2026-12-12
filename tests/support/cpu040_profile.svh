@@ -1,8 +1,9 @@
 // Included by tb_cpu040_machine. Synthetic workloads, not Speedometer scores.
-localparam PROFILE_CASES = 18;
+localparam PROFILE_CASES = 25;
 string profile_name [0:PROFILE_CASES-1];
 reg [31:0] profile_start [0:PROFILE_CASES-1], profile_end [0:PROFILE_CASES-1];
 integer profile_iters [0:PROFILE_CASES-1];  // warm iterations measured
+integer profile_case_cycles [0:PROFILE_CASES-1];
 integer profile_cycles = 0;
 integer profile_beats [0:4] = '{default:0};
 integer profile_waits [0:4] = '{default:0};
@@ -117,7 +118,7 @@ end
 
 task automatic profile_loop(input integer which);
     integer loop_pc;
-    // cases 11-17: RAM in copyback mode (DTT0 over the low 16 MB, as Mac OS
+    // cases 11-24: RAM in copyback mode (DTT0 over the low 16 MB, as Mac OS
     // runs it on an 040); the others keep the default write-through mode
     if (which >= 11) begin
         emit16('h203C); emit32('h0000C020); // MOVE.L #DTT0,D0
@@ -132,10 +133,21 @@ task automatic profile_loop(input integer which);
     end
     emit16('h227C); emit32(which >= 16 ? 'h20000 : which == 15 ? 'h1C000 : which == 14 ? 'h14000 : which == 10 ? 'hF9008000 : which == 9 ? 'hF9007000 : 'hF9003000); // MOVEA.L #a,A1
     emit16('h7000); // MOVEQ #0,D0
-    // case 17 walks 64 lines, one a set, so it never evicts its own
-    profile_iters[which] = (which == 17) ? 63 : 255;
+    // cases 17 and 18 walk 64 lines, one a set, so they never evict their own;
+    // 19-24 repeat the timing kit's whole turn (setup and walk) eight times
+    profile_iters[which] = (which >= 19) ? 8 : (which >= 17) ? 63 : 255;
     emit16('h323C); emit16(16'(profile_iters[which])); // MOVE.W #n,D1
-    if (which == 17) begin
+    if (which >= 17 && $test$plusargs("PROFILE_MMU")) begin
+        // +PROFILE_MMU: translation on, as the timing kit runs (TC $C000,
+        // 8 KB pages), every access transparent: ITT0 over $40xxxxxx (this
+        // code), DTT0 over the low 16 MB (set above), so nothing is walked
+        emit16('h203C); emit32('h4000C000); // MOVE.L #ITT0,D0
+        emit16('h4E7B); emit16('h0004); // MOVEC D0,ITT0
+        emit16('h203C); emit32('h0000C000); // MOVE.L #TC,D0
+        emit16('h4E7B); emit16('h0003); // MOVEC D0,TC
+        emit16('h7000); // MOVEQ #0,D0 (the loop stores D0)
+    end
+    if (which == 17 || which == 18) begin
         // fill every way of the cache with clean lines first (4 KB read at
         // $30000), so each store miss of the loop replaces a valid clean
         // victim, as the kit's "miss, clean victim" row does
@@ -243,6 +255,42 @@ task automatic profile_loop(input integer which);
             emit16('h2280); // MOVE.L D0,(A1)
             emit16('h43E9); emit16(16); // LEA 16(A1),A1
         end
+        18: begin
+            // the kit's read-miss row: a load from each line, clean victims
+            // (case 17's lines, pushed and invalidated by its CPUSHA)
+            profile_name[which] = "copyback read miss, clean victim";
+            emit16('h2011); // MOVE.L (A1),D0
+            emit16('h43E9); emit16(16); // LEA 16(A1),A1
+        end
+        19, 20, 21, 22, 23, 24: begin
+            // The timing kit's method (tests/timing/gen.py, HW): a row is
+            // K turns of setup + walk less K turns of setup alone.  The
+            // setup is the kit's fillc: CPUSHA DC, then 256 lines read at
+            // $30000 (clean victims); the walk 64 lines at $20000, one a
+            // set.  So a store-miss row also carries the CPUSHA push of the
+            // dirty line its store left, which the setup-only turn has not.
+            // 22-24 are the same with the kit's dirty fill (stores, so the
+            // walk's victims are dirty and pushed inside it).
+            profile_name[which] = which == 19 ? "kit turn: clean setup + store-miss walk" :
+                                  which == 20 ? "kit turn: clean setup + read-miss walk" :
+                                  which == 21 ? "kit turn: clean setup alone" :
+                                  which == 22 ? "kit turn: dirty setup + store-miss walk" :
+                                  which == 23 ? "kit turn: dirty setup + read-miss walk" :
+                                                "kit turn: dirty setup alone";
+            emit16('hF478); // CPUSHA DC
+            emit16('h247C); emit32('h30000); // MOVEA.L #$30000,A2
+            emit16('h343C); emit16(255); // MOVE.W #255,D2
+            emit16(which >= 22 ? 'h2483 : 'h2612); // MOVE.L D3,(A2) / MOVE.L (A2),D3
+            emit16('h45EA); emit16(16); // LEA 16(A2),A2
+            emit16('h51CA); emit16('hFFF8); // DBRA D2,*-6
+            if (which != 21 && which != 24) begin
+                emit16('h227C); emit32('h20000); // MOVEA.L #$20000,A1
+                emit16('h383C); emit16(63); // MOVE.W #63,D4
+                emit16(which == 19 || which == 22 ? 'h2280 : 'h2A11); // MOVE.L D0,(A1) / MOVE.L (A1),D5
+                emit16('h43E9); emit16(16); // LEA 16(A1),A1
+                emit16('h51CC); emit16('hFFF8); // DBRA D4,*-6
+            end
+        end
     endcase
     profile_start[which] = 'h40800000 + pc;
     emit16('h51C9); emit16(16'(loop_pc - pc)); // DBRA D1,loop
@@ -251,6 +299,11 @@ task automatic profile_loop(input integer which);
     if (which >= 11) begin
         // push the dirty lines, then back to write-through so the
         // signature store reaches the bus
+        if (which >= 17 && $test$plusargs("PROFILE_MMU")) begin
+            emit16('h7400); // MOVEQ #0,D2
+            emit16('h4E7B); emit16('h2003); // MOVEC D2,TC
+            emit16('h4E7B); emit16('h2004); // MOVEC D2,ITT0
+        end
         emit16('hF478); // CPUSHA DC
         emit16('h7400); // MOVEQ #0,D2
         emit16('h4E7B); emit16('h2006); // MOVEC D2,DTT0
@@ -260,7 +313,7 @@ task automatic profile_loop(input integer which);
         0: expected[which] = 1024;
         1,4,5,11,12,13: expected[which] = 256;
         2,3: expected[which] = 'h12345678;
-        6,8,9,10,14,15,16,17: expected[which] = 0;
+        6,8,9,10,14,15,16,17,18,19,20,21,22,23,24: expected[which] = 0;
         7: expected[which] = 'h0000ABCD;
     endcase
 endtask
@@ -278,6 +331,7 @@ task automatic run_profile;
     integer first_beats [0:4], first_waits [0:4];
     integer first_vq_full, first_vd_rd, first_vd_wr;
     integer run_vram_w;
+    integer first_scan, first_urgent;
     pc = 0; emit32('h7000); emit32('h40800400);
     pc = 'h400;
     emit16('hF4D8); // CINVA BC
@@ -290,7 +344,12 @@ task automatic run_profile;
     emit16('h4E72); emit16('h2700);
     expected_count = PROFILE_CASES;
 
+`ifdef RAM_SDRAM
+    // one run: the fixture's reply delay only reaches ROM here
+    for (integer run = 0; run < 1; run++) begin
+`else
     for (integer run = 0; run < 2; run++) begin
+`endif
         nreset = 0;
         repeat (8) @(negedge clk);
         for (integer i = 0; i < 4194304; i++) ram[i] = 0;
@@ -303,6 +362,13 @@ task automatic run_profile;
         for (integer i = 0; i < 4096; i++) vram['h6000+i] = 8'(i*7 + (i >> 8));
         signatures = 0; transfers = 0; posts = 0;
         retain = 1; delay_cycles = run*3;
+`ifdef RAM_SDRAM
+        // the controller's power-up sequence (~125 us) before the machine runs
+        wait ($time > 135000 && !sdr_init);
+        @(negedge clk);
+        $display("PROFILE: RAM through lc475_flp_sdram/sdram_beat32/sdram.sv and a CL2 chip model; ROM reply delay=%0d",
+                 delay_cycles);
+`endif
         $display("PROFILE: %s, 25 MHz, retained RAM/ROM, modeled RAM/ROM reply delay=%0d; production VRAM port timing",
 `ifdef VRAM_DDR3
                  $sformatf("DDR3 VRAM rd_lat=%0d line=%0d stride=%0d", ddr_rd_lat, line_clks, vid_stride_bytes),
@@ -355,6 +421,9 @@ task automatic run_profile;
             profile_dc2_hold = 0; profile_wb_hold = 0;
             profile_active = 1;
             first_cycle = profile_cycles;
+`ifdef RAM_SDRAM
+            first_scan = scan_bursts; first_urgent = scan_urgent_clks;
+`endif
 `ifdef VRAM_DDR3
             first_vq_full = vq_full; first_vd_rd = vd_busy_rd; first_vd_wr = vd_busy_wr;
 `endif
@@ -363,6 +432,9 @@ task automatic run_profile;
             end
             do @(negedge clk); while (dut.cpu_instruction_pc != profile_end[k]);
             profile_active = 0;
+            profile_case_cycles[k] = profile_cycles - first_cycle;
+            if (k >= 17 && $test$plusargs("PROFILE_MMU") && dut.cpu.cpu.tc != 32'h0000C000)
+                $fatal(1, "PROFILE_MMU: TC is %h in case %0d", dut.cpu.cpu.tc, k);
             $display("PROFILE: %s: %0d cycles / (%0d warm iterations + NOP), %0.3f interval cycles/iteration",
                      profile_name[k], profile_cycles-first_cycle, profile_iters[k],
                      real'(profile_cycles-first_cycle)/real'(profile_iters[k]));
@@ -371,6 +443,11 @@ task automatic run_profile;
                      profile_beats[2]-first_beats[2], profile_beats[3]-first_beats[3], profile_beats[4]-first_beats[4],
                      profile_waits[0]-first_waits[0], profile_waits[1]-first_waits[1],
                      profile_waits[2]-first_waits[2], profile_waits[3]-first_waits[3], profile_waits[4]-first_waits[4]);
+`ifdef RAM_SDRAM
+            if (scan_bytes != 0)
+                $display("PROFILE:   scanout: %0d bursts, urgent %0d clk_ram",
+                         scan_bursts - first_scan, scan_urgent_clks - first_urgent);
+`endif
 `ifdef VRAM_DDR3
             $display("PROFILE:   DDR3 VRAM: write queue full %0d clocks; DDR3 busy reading %0d, writing %0d",
                      vq_full-first_vq_full, vd_busy_rd-first_vd_rd, vd_busy_wr-first_vd_wr);
@@ -407,6 +484,13 @@ task automatic run_profile;
                     $fatal(1, "Profile VRAM workload lost or duplicated a bus beat");
             end
         end
+        // the kit's rows from cases 19-21: (setup + walk) - setup, a line
+        $display("PROFILE: kit method, copyback, clean victims: store miss %0.3f, read miss %0.3f cycles a line",
+                 real'(profile_case_cycles[19] - profile_case_cycles[21]) / real'(64 * profile_iters[19]),
+                 real'(profile_case_cycles[20] - profile_case_cycles[21]) / real'(64 * profile_iters[19]));
+        $display("PROFILE: kit method, copyback, dirty victims: store miss %0.3f, read miss %0.3f cycles a line",
+                 real'(profile_case_cycles[22] - profile_case_cycles[24]) / real'(64 * profile_iters[19]),
+                 real'(profile_case_cycles[23] - profile_case_cycles[24]) / real'(64 * profile_iters[19]));
         wait (dut.cpu_instruction_pc == done_pc);
         repeat (40) @(negedge clk);
 `ifdef VRAM_DDR3

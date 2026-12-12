@@ -15,22 +15,36 @@ reg vram_phase = 0;
 reg [31:0] vram_q = 0;
 reg [7:0] vram [0:65535];
 wire vram_req = mem_req && mem_memsel == 2;
+// RAM_SDRAM: RAM beats go through the hardware chain (below); the fixture's
+// own reply covers ROM only
+wire        sdr_ack_w;
+wire [31:0] sdr_rdata_w;
 `ifdef VRAM_DDR3
 wire        vram_ddr_ack_w;
 wire [31:0] vram_ddr_q;
 wire        vram_room;
-wire mem_ack = ram_ack || vram_ddr_ack_w;
-wire [31:0] mem_rdata = mem_memsel == 2 ? vram_ddr_q : ram_rdata;
+wire mem_ack = ram_ack || sdr_ack_w || vram_ddr_ack_w;
+wire [31:0] mem_rdata = sdr_ack_w ? sdr_rdata_w : mem_memsel == 2 ? vram_ddr_q : ram_rdata;
 `else
 wire        vram_room = 1'b1;
-wire mem_ack = ram_ack || (vram_req && vram_phase);
-wire [31:0] mem_rdata = mem_memsel == 2 ? vram_q : ram_rdata;
+wire mem_ack = ram_ack || sdr_ack_w || (vram_req && vram_phase);
+wire [31:0] mem_rdata = sdr_ack_w ? sdr_rdata_w : mem_memsel == 2 ? vram_q : ram_rdata;
 `endif
 reg line_valid = 0, rom_line_valid = 0;
 reg [26:4] line_tag = 0;
 reg [22:4] rom_line_tag = 0;
 reg [127:0] line_data = 0, rom_line_data = 0;
 reg retain = 0, room = 1;
+// what the DUT's retained-line and write-queue inputs see: the fixture's
+// registers, or the hardware bridge's outputs in RAM_SDRAM
+wire         ln_valid, ln_pending, wq_room_w;
+wire [26:4]  ln_tag, ln_pending_tag;
+wire [127:0] ln_data;
+`ifndef RAM_SDRAM
+assign ln_valid = line_valid; assign ln_tag = line_tag; assign ln_data = line_data;
+assign ln_pending = 1'b0; assign ln_pending_tag = 23'd0; assign wq_room_w = room;
+assign sdr_ack_w = 1'b0; assign sdr_rdata_w = 32'd0;
+`endif
 reg [7:0] rom [0:65535];
 reg [7:0] ram [0:4194303];
 reg [31:0] expected [0:31];
@@ -40,6 +54,9 @@ integer vector_reads = 0, irq_reads = 0, fill_beats = 0, cache_reads = 0;
 integer runs = 0, plain_transfers = 0;
 reg [31:0] wait_pc, done_pc;
 
+// +DBG_SW=n drives the OSD debug switches (dbg_sw[1]: no retained line)
+reg [2:0] tb_dbg_sw = 0;
+initial void'($value$plusargs("DBG_SW=%d", tb_dbg_sw));
 wire [11:0] vram_pev;  // vram_ddr3 perf events (zero without it)
 wire [31:2] vram_fast_addr;  // vram_ddr3's fast read-hit port
 wire        vram_fast_take, vram_fast_hit;
@@ -48,17 +65,17 @@ wire [31:0] vram_fast_data;
 lc475 #(.CDROM(0), .SONIC(0)) dut (
     .clk(clk), .nreset(nreset), .cuda_power_reset_n(nreset), .cuda_host_reset_n(nreset),
     .ce(1'b1), .clk_vid(clk), .nreset_vid(nreset), .ram_cfg(4'd0), .mon_sel(3'd0), .board_q605(1'b0),
-    .dbg_sw(3'd0), .eth_ena(1'b0), .adb_diagnostic(1'b0), .video_diagnostic(1'b0),
+    .dbg_sw(tb_dbg_sw), .eth_ena(1'b0), .adb_diagnostic(1'b0), .video_diagnostic(1'b0),
     .video_platform_status(16'd0), .mem_req(mem_req), .mem_write(mem_write),
     .mem_addr(mem_addr), .mem_be(mem_be), .mem_wdata(mem_wdata), .mem_memsel(mem_memsel),
-    .mem_rdata(mem_rdata), .mem_ack(mem_ack), .mem_wq_room(room), .mem_vram_wq_room(vram_room),
+    .mem_rdata(mem_rdata), .mem_ack(mem_ack), .mem_wq_room(wq_room_w), .mem_vram_wq_room(vram_room),
     .mem_wp_valid(mem_wp_valid), .mem_wp_addr(mem_wp_addr),
     .mem_wp_be(mem_wp_be), .mem_wp_data(mem_wp_data),
     .mem_vram_wp(mem_vram_wp),
     .mem_vram_fast_addr(vram_fast_addr), .mem_vram_fast_take(vram_fast_take),
     .mem_vram_fast_hit(vram_fast_hit), .mem_vram_fast_data(vram_fast_data),
-    .mem_line_valid(line_valid), .mem_line_tag(line_tag), .mem_line_data(line_data),
-    .mem_line_pending(1'b0), .mem_line_pending_tag(23'd0),
+    .mem_line_valid(ln_valid), .mem_line_tag(ln_tag), .mem_line_data(ln_data),
+    .mem_line_pending(ln_pending), .mem_line_pending_tag(ln_pending_tag),
     .mem_rom_line_valid(rom_line_valid), .mem_rom_line_tag(rom_line_tag),
     .mem_rom_line_data(rom_line_data), .vid_rdata(32'd0),
     .img_mounted(3'd0), .img_size(64'd0), .io_ack(3'd0),
@@ -203,6 +220,220 @@ always @(posedge clk) begin
 end
 `endif
 
+`ifdef RAM_SDRAM
+// RAM through the hardware chain, as MacLC475.sv wires it with SWIM2 and
+// FLOPPY_SE30: the machine's RAM beats pass the floppy arbiter
+// (rtl/lc475_flp_sdram.v, its dk side idle), then rtl/sdram_beat32.sv (the
+// retained line, the posted-write FIFO and push port, wq_room) and
+// rtl/sdram.sv at clk_ram = 3 x clk on the same edges, against a pin-level
+// chip model below whose storage is ram[] itself, so the profile's preloads
+// and content checks still apply.  No scanout (sc_req low) and VRAM stays
+// the BRAM model: the hardware's VRAM_SDRAM shares the chip, which this
+// leaves out.  ROM keeps the fixture's reply (DDR3 on the hardware).
+reg clk_ram = 0;
+always @(posedge clk) begin
+    clk_ram = 1; #6.667 clk_ram = 0; #6.666 clk_ram = 1;
+    #6.667 clk_ram = 0; #6.667 clk_ram = 1; #6.666 clk_ram = 0;
+end
+reg sdr_init = 1;
+initial #200 sdr_init = 0;
+
+wire        sdr_beat_req, sdr_beat_we, sdr_beat_ack, sdr_busy, sdr_line_pending;
+wire [26:2] sdr_beat_addr;
+wire  [3:0] sdr_beat_be;
+wire [31:0] sdr_beat_wdata, sdr_beat_rdata;
+wire [15:0] SDRAM_DQ;
+wire [12:0] SDRAM_A;
+wire  [1:0] SDRAM_BA;
+wire        SDRAM_DQML, SDRAM_DQMH, SDRAM_nCS, SDRAM_nWE, SDRAM_nRAS, SDRAM_nCAS;
+wire        SDRAM_CKE, SDRAM_CLK;
+
+lc475_flp_sdram flp (
+    .clk(clk), .init(sdr_init), .sdram_sz(16'h8003),
+    .cpu_req(mem_req && mem_memsel == 0), .cpu_we(mem_write),
+    .cpu_addr(mem_addr[26:2]), .cpu_be(mem_be), .cpu_wdata(mem_wdata),
+    .cpu_ack(sdr_ack_w), .cpu_rdata(sdr_rdata_w),
+    .dk_req(1'b0), .dk_we(1'b0), .dk_addr(24'd0), .dk_wdata(16'd0),
+    .dk_rdata(), .dk_ack(),
+    .beat_req(sdr_beat_req), .beat_we(sdr_beat_we), .beat_addr(sdr_beat_addr),
+    .beat_be(sdr_beat_be), .beat_wdata(sdr_beat_wdata), .beat_ack(sdr_beat_ack),
+    .beat_rdata(sdr_beat_rdata), .beat_busy(sdr_busy),
+    .beat_line_pending(sdr_line_pending)
+);
+
+sdram_beat32 #(.RAM_CLK_HZ(75_000_000), .PF_EN(1), .PF_TAG(7'h3F)) sdr (
+    .init(sdr_init), .clk_sys(clk), .clk_ram(clk_ram),
+    .req(sdr_beat_req), .we(sdr_beat_we), .addr(sdr_beat_addr), .be(sdr_beat_be),
+    .wdata(sdr_beat_wdata), .ack(sdr_beat_ack), .rdata(sdr_beat_rdata),
+    .busy(sdr_busy), .line_valid_o(ln_valid), .line_tag_o(ln_tag),
+    .line_data_o(ln_data), .line_pending_o(sdr_line_pending),
+    .line_pending_tag_o(ln_pending_tag),
+    .rd_launch_o(), .rd_launch_tag_o(), .rd_launch_pf_o(), .line_fill_o(),
+    .pf_fill_o(), .pf_ok_o(), .pf_tag_o(), .pf_data_o(),
+    .wp_valid(mem_wp_valid), .wp_addr(mem_wp_addr[26:2]), .wp_be(mem_wp_be),
+    .wp_data(mem_wp_data), .wq_room(wq_room_w),
+    .sc_req(sc_req), .sc_addr(sc_addr), .sc_urgent(sc_urgent), .sc_take(sc_take),
+    .sc_wvalid(sc_wvalid), .sc_widx(sc_widx), .sc_wdata(sc_wdata), .sc_done(sc_done),
+    .SDRAM_DQ(SDRAM_DQ), .SDRAM_A(SDRAM_A), .SDRAM_DQML(SDRAM_DQML),
+    .SDRAM_DQMH(SDRAM_DQMH), .SDRAM_BA(SDRAM_BA), .SDRAM_nCS(SDRAM_nCS),
+    .SDRAM_nWE(SDRAM_nWE), .SDRAM_nRAS(SDRAM_nRAS), .SDRAM_nCAS(SDRAM_nCAS),
+    .SDRAM_CKE(SDRAM_CKE), .SDRAM_CLK(SDRAM_CLK)
+);
+assign ln_pending = sdr_line_pending;
+
+// +SCAN=n: the hardware's VRAM_SDRAM scanout (rtl/vram_scan.sv) on the
+// bridge's scanout port, n visible bytes a line (640: 640x480 at 8 bpp),
+// lines 1024 bytes apart at the VRAM tag, 480 of 525 lines of
+// +SCAN_LINE=n clocks (794: 31.8 us at 25 MHz, the 480p line).  The pixels
+// are not checked: VRAM itself stays the BRAM model, so this is the
+// chip's occupancy and arbitration only.  0 (the default): no scanout.
+integer scan_bytes = 0, scan_line_clks = 794;
+initial begin
+    void'($value$plusargs("SCAN=%d", scan_bytes));
+    void'($value$plusargs("SCAN_LINE=%d", scan_line_clks));
+end
+wire        sc_req, sc_urgent, sc_take, sc_wvalid, sc_done;
+wire [26:4] sc_addr;
+wire  [1:0] sc_widx;
+wire [31:0] sc_wdata;
+integer     scan_t = 0, scan_n = 0;
+reg         scan_req = 0, scan_swap = 0;
+reg  [20:0] scan_addr = 0;
+always @(posedge clk) begin
+    scan_req <= 0; scan_swap <= 0;
+    if (nreset && scan_bytes != 0) begin
+        scan_t <= (scan_t + 1 == scan_line_clks) ? 0 : scan_t + 1;
+        if (scan_t == 0) begin
+            scan_n <= (scan_n + 1 == 525) ? 0 : scan_n + 1;
+            if (scan_n < 480) begin
+                scan_req  <= 1;
+                scan_addr <= 21'(scan_n * 1024);
+            end
+        end
+        if (scan_t == scan_line_clks - 20) scan_swap <= 1;
+    end
+end
+vram_scan #(.VRAM_TAG(7'h3F)) scan (
+    .clk_ram(clk_ram), .reset_ram(sdr_init), .clk_vid(clk), .reset_vid(!nreset),
+    .vid_col_word(10'd0), .vid_line_req(scan_req), .vid_line_addr(scan_addr),
+    .vid_line_bytes(12'(scan_bytes)), .vid_line_swap(scan_swap), .vid_rdata(),
+    .sc_req(sc_req), .sc_addr(sc_addr), .sc_urgent(sc_urgent), .sc_take(sc_take),
+    .sc_wvalid(sc_wvalid), .sc_widx(sc_widx), .sc_wdata(sc_wdata), .sc_done(sc_done)
+);
+integer scan_bursts = 0, scan_urgent_clks = 0;
+always @(posedge clk_ram) begin
+    if (sc_done) scan_bursts++;
+    if (sc_urgent) scan_urgent_clks++;
+end
+
+// Pin-level chip model: a 128 MB module of two 64 MB ranks (nCS selects
+// rank 0, inverted on the module for rank 1), 4 banks, 13-bit rows,
+// 10-bit columns, CL2, sequential BL8 reads, single writes.  The controller
+// puts word address addr[26:1] on the pins as rank addr[26], column
+// {addr[25], addr[9:1]}, bank addr[24:23], row addr[22:10]; DQM is A[12:11].
+// A word's high byte (DQ[15:8]) is the lower byte address, ram[]'s order.
+// Read data is driven from the chip edge CL clocks after the READ until
+// the next one, so the controller's clk_ram edge in between samples it.
+// Protocol errors (READ/WRITE to a closed row, ACTIVE on an open bank,
+// REFRESH with a row open, DQ contention) are fatal.
+reg  [15:0] sd_drive = 0;
+reg         sd_drive_en = 0;
+assign SDRAM_DQ = sd_drive_en ? sd_drive : 16'hzzzz;
+reg         sd_open [0:7];
+reg  [12:0] sd_row [0:7];
+reg  [15:0] sd_hi [int];             // words above ram[] (unused today)
+reg         sd_due [0:31];           // read words by the chip edge they leave
+reg  [26:1] sd_due_addr [0:31];
+integer     sd_edge = 0, sd_reads = 0, sd_writes = 0;
+initial for (integer i = 0; i < 8; i++) sd_open[i] = 0;
+initial for (integer i = 0; i < 32; i++) sd_due[i] = 0;
+
+function automatic [15:0] sd_read_word(input [26:1] w);
+    integer b;
+    b = {w, 1'b0};
+    if (b < 4194304) return {ram[b], ram[b+1]};
+    return sd_hi.exists(w) ? sd_hi[w] : 16'h0000;
+endfunction
+
+always @(posedge SDRAM_CLK) begin : sd_chip
+    reg [2:0]  cmd;
+    reg [2:0]  bi;
+    reg [26:1] w;
+    reg [15:0] old;
+    integer    b, slot;
+    sd_edge++;
+    slot = sd_edge % 32;
+    if (sd_due[slot]) begin
+        if (sdr.sdram.dq_oe) $fatal(1, "SDRAM model: DQ contention at a read word");
+        sd_drive    <= sd_read_word(sd_due_addr[slot]);
+        sd_drive_en <= 1;
+        sd_due[slot] = 0;
+    end
+    else sd_drive_en <= 0;
+    cmd = {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE};
+    bi  = {SDRAM_nCS, SDRAM_BA};     // rank = nCS (inverted for rank 1)
+    if (!sdr_init) case (cmd)
+        3'b011: begin                // ACTIVE
+            if (sd_open[bi]) $fatal(1, "SDRAM model: ACTIVE on open bank %0d", bi);
+            sd_open[bi] = 1; sd_row[bi] = SDRAM_A;
+        end
+        3'b010: begin                // PRECHARGE
+            if (SDRAM_A[10])
+                for (integer i = 0; i < 4; i++) sd_open[{SDRAM_nCS, 2'(i)}] = 0;
+            else sd_open[bi] = 0;
+        end
+        3'b001: begin                // AUTO REFRESH
+            for (integer i = 0; i < 4; i++)
+                if (sd_open[{SDRAM_nCS, 2'(i)}])
+                    $fatal(1, "SDRAM model: REFRESH with rank %0d bank %0d open", SDRAM_nCS, i);
+        end
+        3'b101, 3'b100: begin        // READ, WRITE
+            if (!sd_open[bi]) $fatal(1, "SDRAM model: %s to closed bank %0d",
+                                     cmd[0] ? "WRITE" : "READ", bi);
+            if (SDRAM_A[10]) $fatal(1, "SDRAM model: unexpected auto-precharge");
+            w = {SDRAM_nCS, SDRAM_A[9], SDRAM_BA, sd_row[bi], SDRAM_A[8:0]};
+            if (cmd[0] == 0) begin
+                // WRITE: one word, DQ and DQM at this edge
+                b = {w, 1'b0};
+                if (b < 4194304) begin
+                    if (!SDRAM_DQMH) ram[b]   = SDRAM_DQ[15:8];
+                    if (!SDRAM_DQML) ram[b+1] = SDRAM_DQ[7:0];
+                end
+                else begin
+                    old = sd_read_word(w);
+                    sd_hi[w] = {SDRAM_DQMH ? old[15:8] : SDRAM_DQ[15:8],
+                                SDRAM_DQML ? old[7:0]  : SDRAM_DQ[7:0]};
+                end
+                sd_writes++;
+            end
+            else begin
+                // READ: BL8, wrapping within the eight-word block, CL2
+                for (integer k = 0; k < 8; k++) begin
+                    if (sd_due[(sd_edge + 2 + k) % 32])
+                        $fatal(1, "SDRAM model: overlapping READ bursts");
+                    sd_due[(sd_edge + 2 + k) % 32] = 1;
+                    sd_due_addr[(sd_edge + 2 + k) % 32] = {w[26:4], 3'(w[3:1] + k)};
+                end
+                sd_reads++;
+            end
+        end
+        default: ;                   // NOP, LOAD MODE
+    endcase
+end
+`endif
+
+`ifdef RAM_SDRAM
+// +TRACE_SDR: the bridge's view through the profile's trace window
+// (+TRACE_VRAM_RD +TRACE_CASE=n)
+always @(posedge clk)
+    if ($test$plusargs("TRACE_SDR") && $test$plusargs("TRACE_VRAM_RD") && profile_active &&
+        dut.cpu_instruction_pc >= profile_start[trace_case] - 12 &&
+        dut.cpu_instruction_pc <= profile_end[trace_case] && trace_left < 120)
+        $display("TRACES %0d flp=%0d breq=%b back=%b rbusy=%b pend=%b lv=%b ltag=%h tailw=%b wq=%0d/%0d",
+                 profile_cycles, flp.state, sdr_beat_req, sdr_beat_ack, sdr.rbusy,
+                 sdr_line_pending, ln_valid, ln_tag, dut.bus_tail_wait, sdr.wq_wp, sdr.wq_rp_sys);
+`endif
+
 function automatic [31:0] read32(input bit is_rom, input integer a);
     if (is_rom) return {rom[a & 65535], rom[(a+1) & 65535],
                         rom[(a+2) & 65535], rom[(a+3) & 65535]};
@@ -212,9 +443,11 @@ endfunction
 
 task automatic write_ram(input integer a, input [3:0] be, input [31:0] data);
     if (a < 0 || a > 4194300) $fatal(1, "Unexpected physical write %h", a);
+`ifndef RAM_SDRAM
     for (integer i = 0; i < 4; i++)
         if (be[3-i]) ram[a+i] = data[31-i*8 -: 8];
     line_valid <= 0;
+`endif
     if (a >= 'h100 && a < 'h180) begin
         if (signatures >= expected_count || a != 'h100 + signatures*4 || be != 15 || data !== expected[signatures])
             $fatal(1, "Signature %0d: addr=%h be=%h data=%h expected=%h",
@@ -233,7 +466,9 @@ always @(posedge clk) begin
         if (halted || fault || dut.cpu_stall_flt || dut.cpu_berr)
             $fatal(1, "Machine fault at PC %h", dut.cpu_instruction_pc);
         if (mem_wp_valid) begin
+`ifndef RAM_SDRAM
             if (!room) $fatal(1, "Posted write ignored FIFO backpressure");
+`endif
             write_ram({mem_wp_addr, 2'b00}, mem_wp_be, mem_wp_data);
             posts++;
         end
@@ -244,7 +479,17 @@ always @(posedge clk) begin
                 cache_reads++;
             if (dut.cpu.c_siz == 3) fill_beats++;
         end
+`ifdef RAM_SDRAM
+        // a RAM write the bridge accepted: the signature check (the chip
+        // model stores it when it drains)
+        if (mem_req && mem_memsel == 0 && mem_write && sdr_ack_w) begin
+            write_ram({mem_addr, 2'b00}, mem_be, mem_wdata);
+            transfers++;
+        end
+        if (mem_req && mem_memsel == 1 && !mem_ack) begin
+`else
         if (mem_req && mem_memsel != 2 && !mem_ack) begin
+`endif
             if (delay_left < delay_cycles) delay_left <= delay_left + 1;
             else begin
                 delay_left <= 0;
@@ -445,7 +690,7 @@ initial begin
 end
 
 initial begin
-    if ($test$plusargs("PROFILE")) #20000000;
+    if ($test$plusargs("PROFILE")) #40000000;
     else #4000000;
     $fatal(1, "Machine timeout: PC=%h bus=%h req=%b signatures=%0d irq_reads=%0d",
            dut.cpu_instruction_pc, dut.bus_addr, dut.bus_req, signatures, irq_reads);
