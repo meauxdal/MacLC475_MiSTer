@@ -1,7 +1,8 @@
 // Included by tb_cpu040_machine. Synthetic workloads, not Speedometer scores.
-localparam PROFILE_CASES = 17;
+localparam PROFILE_CASES = 18;
 string profile_name [0:PROFILE_CASES-1];
 reg [31:0] profile_start [0:PROFILE_CASES-1], profile_end [0:PROFILE_CASES-1];
+integer profile_iters [0:PROFILE_CASES-1];  // warm iterations measured
 integer profile_cycles = 0;
 integer profile_beats [0:4] = '{default:0};
 integer profile_waits [0:4] = '{default:0};
@@ -98,11 +99,11 @@ always @(posedge clk) begin
         dut.cpu_instruction_pc <= profile_end[trace_case] &&
         trace_left < 120) begin
         trace_left++;
-        $display("TRACE %0d pc=%h e=%s biu=%s ts=%b ta=%b breq=%b back=%b bw=%b ba=%h svc=%0d mreq=%b mack=%b vwp=%b",
+        $display("TRACE %0d pc=%h e=%s biu=%s ts=%b ta=%b breq=%b back=%b bw=%b ba=%h svc=%0d mreq=%b mack=%b vwp=%b wp=%b mw=%b",
                  profile_cycles, dut.cpu_instruction_pc, dut.cpu.cpu.dmu.e_st.name(),
                  dut.cpu.cpu.biu.st.name(), dut.cpu.c_ts_n, dut.cpu.c_ta_n,
                  dut.bus_req, dut.bus_ack, dut.bus_write, dut.bus_addr, dut.svc,
-                 mem_req, mem_ack, mem_vram_wp);
+                 mem_req, mem_ack, mem_vram_wp, mem_wp_valid, mem_write);
         $display("TRACEP %0d v=%b%b%b%b mem2=%0d mem4=%0d adv=%b%b%b%b d2done=%b gnt=%b done=%b older=%b slow=%b hold1=%b kill=%b",
                  profile_cycles, dut.cpu.cpu.dmu.m1.v, dut.cpu.cpu.dmu.m2.r.v, dut.cpu.cpu.dmu.m3.r.v,
                  dut.cpu.cpu.dmu.m4.r.v, dut.cpu.cpu.dmu.m2.r.mem, dut.cpu.cpu.dmu.m4.r.mem,
@@ -116,7 +117,7 @@ end
 
 task automatic profile_loop(input integer which);
     integer loop_pc;
-    // cases 11-16: RAM in copyback mode (DTT0 over the low 16 MB, as Mac OS
+    // cases 11-17: RAM in copyback mode (DTT0 over the low 16 MB, as Mac OS
     // runs it on an 040); the others keep the default write-through mode
     if (which >= 11) begin
         emit16('h203C); emit32('h0000C020); // MOVE.L #DTT0,D0
@@ -129,9 +130,21 @@ task automatic profile_loop(input integer which);
         emit16('h243C); emit32('hFFFF0000); // MOVE.L #mask,D2
         emit16('h263C); emit32('h0000ABCD); // MOVE.L #pattern,D3
     end
-    emit16('h227C); emit32(which == 16 ? 'h20000 : which == 15 ? 'h1C000 : which == 14 ? 'h14000 : which == 10 ? 'hF9008000 : which == 9 ? 'hF9007000 : 'hF9003000); // MOVEA.L #a,A1
+    emit16('h227C); emit32(which >= 16 ? 'h20000 : which == 15 ? 'h1C000 : which == 14 ? 'h14000 : which == 10 ? 'hF9008000 : which == 9 ? 'hF9007000 : 'hF9003000); // MOVEA.L #a,A1
     emit16('h7000); // MOVEQ #0,D0
-    emit16('h323C); emit16(255); // MOVE.W #255,D1
+    // case 17 walks 64 lines, one a set, so it never evicts its own
+    profile_iters[which] = (which == 17) ? 63 : 255;
+    emit16('h323C); emit16(16'(profile_iters[which])); // MOVE.W #n,D1
+    if (which == 17) begin
+        // fill every way of the cache with clean lines first (4 KB read at
+        // $30000), so each store miss of the loop replaces a valid clean
+        // victim, as the kit's "miss, clean victim" row does
+        emit16('h247C); emit32('h30000); // MOVEA.L #$30000,A2
+        emit16('h343C); emit16(255); // MOVE.W #255,D2
+        emit16('h2612); // MOVE.L (A2),D3
+        emit16('h45EA); emit16(16); // LEA 16(A2),A2
+        emit16('h51CA); emit16('hFFF8); // DBRA D2,*-6
+    end
     loop_pc = pc;
     case (which)
         0: begin
@@ -224,6 +237,12 @@ task automatic profile_loop(input integer which);
             emit16('h2280); // MOVE.L D0,(A1)
             emit16('h43E9); emit16(16); // LEA 16(A1),A1
         end
+        17: begin
+            // the same, each store replacing a valid clean line
+            profile_name[which] = "copyback store miss, clean victim";
+            emit16('h2280); // MOVE.L D0,(A1)
+            emit16('h43E9); emit16(16); // LEA 16(A1),A1
+        end
     endcase
     profile_start[which] = 'h40800000 + pc;
     emit16('h51C9); emit16(16'(loop_pc - pc)); // DBRA D1,loop
@@ -241,7 +260,7 @@ task automatic profile_loop(input integer which);
         0: expected[which] = 1024;
         1,4,5,11,12,13: expected[which] = 256;
         2,3: expected[which] = 'h12345678;
-        6,8,9,10,14,15,16: expected[which] = 0;
+        6,8,9,10,14,15,16,17: expected[which] = 0;
         7: expected[which] = 'h0000ABCD;
     endcase
 endtask
@@ -330,7 +349,7 @@ task automatic run_profile;
         if (read32(0, {rmw_mapped[29:0], 2'b00}) !== 32'd0)
             $fatal(1, "Profile RAM update region was not initialized to zero");
         for (integer k = 0; k < PROFILE_CASES; k++) begin
-            // First DBRA retirement to the end marker: 255 warm iterations + NOP.
+            // First DBRA retirement to the end marker: the warm iterations + NOP.
             do @(negedge clk); while (dut.cpu_instruction_pc != profile_start[k]);
             profile_engine.delete(); profile_biu.delete();
             profile_dc2_hold = 0; profile_wb_hold = 0;
@@ -344,8 +363,9 @@ task automatic run_profile;
             end
             do @(negedge clk); while (dut.cpu_instruction_pc != profile_end[k]);
             profile_active = 0;
-            $display("PROFILE: %s: %0d cycles / (255 warm iterations + NOP), %0.3f interval cycles/iteration",
-                     profile_name[k], profile_cycles-first_cycle, real'(profile_cycles-first_cycle)/255.0);
+            $display("PROFILE: %s: %0d cycles / (%0d warm iterations + NOP), %0.3f interval cycles/iteration",
+                     profile_name[k], profile_cycles-first_cycle, profile_iters[k],
+                     real'(profile_cycles-first_cycle)/real'(profile_iters[k]));
             $display("PROFILE:   beats I/RAM-R/RAM-W/VRAM-R/VRAM-W=%0d/%0d/%0d/%0d/%0d; waits=%0d/%0d/%0d/%0d/%0d",
                      profile_beats[0]-first_beats[0], profile_beats[1]-first_beats[1],
                      profile_beats[2]-first_beats[2], profile_beats[3]-first_beats[3], profile_beats[4]-first_beats[4],
