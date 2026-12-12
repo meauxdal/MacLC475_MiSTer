@@ -142,6 +142,15 @@ module ap68040_dmu
 	// fill) rather than through E_PUSHV_B and E_BUS: two clocks earlier.
 	// MC68040UM 4.6.2: the push follows the line read.  0: as before.
 	parameter bit          FAST_PUSH = 1,
+	// CPUSH's scan pushes a dirty line from E_M_SCAN2 itself: the scan's
+	// stolen read already holds the set's data and tags, so the line goes
+	// to the push buffer there (E_PUSHV_W's work) and E_PUSHV and E_PUSHVW
+	// go; after the push the scan goes on at the next way, its valid and
+	// dirty copy kept by the write port, not from E_M_SCAN's reread of
+	// the set.  About 14 clocks a dirty line become 9 (zero-wait memory).
+	// Silicon's kit 2 rows put a CPUSHA push at about a victim push's
+	// cost.  0: E_PUSHV, then the set read again.
+	parameter bit          FAST_CPUSH = 1,
 	// An unlocked read-modify-write's miss (ADDQ #,(An) and the like) skips
 	// E_S_START and is answered at its fill's last beat, as a load's is: its
 	// read is a load's (MC68040UM 4.6.1) and its write in WB a hit in the way
@@ -2546,6 +2555,8 @@ always_ff @(posedge clk) begin
 			// (a write this cycle reaches the copy at the write port)
 			sc_lv <= lve_q;
 			sc_ld <= ld_q;                 // (ld_ra: sc_set)
+			// FAST_CPUSH: dq_w is the way E_M_SCAN2 looks at
+			if (FAST_CPUSH) f_way <= ms_i[1:0];
 			e_st <= E_M_SCAN2;
 		end
 		E_M_SCAN2: begin
@@ -2555,7 +2566,57 @@ always_ff @(posedge clk) begin
 			                 (mt_scope == 2'd1 && tq_b[w] == mt_addr[31:CSH+1]) ||
 			                 (mt_scope == 2'd2 && (tc_p ? tq_b[w][CTW-1:12-CSH] == mt_addr[31:13]
 			                                            : tq_b[w][CTW-1:11-CSH] == mt_addr[31:12])));
-			if (m && mt_op == MT_CPUSH && sc_ld[w]) begin
+			if (m && mt_op == MT_CPUSH && sc_ld[w] && FAST_CPUSH) begin
+				// push it from here: the set's data (dq_w, f_way == w) and
+				// tags (tq_b) are read since E_M_SCAN, as E_PUSHV_W reads
+				// them after E_PUSHV; invalidated as there
+				est_t nxt;
+				pe_mmu[3] <= 1'b1;
+				f_set    <= s;
+				pv_lock  <= 1'b0;
+				pv_for   <= 2'd2;
+				vp_set = s; vp_wm[w] = 1'b1;
+				vp_lwe = 1'b1; vp_lv = 1'b0; vp_dwe = 1'b1; vp_dv = 1'b0;
+				// then where the scan goes next (the steal keeps the set
+				// read through the push)
+				if ((mt_scope == 2'd1 && w == 2'd3) || &ms_i) nxt = E_M_IC;
+				else begin
+					ms_i  <= ms_i + 1'd1;
+					f_way <= w + 2'd1;
+					nxt   = (w == 2'd3) ? E_M_SCAN : E_M_SCAN2;
+				end
+				if (!bo_cancel && !e_exw) begin
+					// E_PUSHV_B's and E_BUS's work here too, as FAST_PUSH
+					// does from E_IDLE (the snooper finds the line in the
+					// cache this clock, in the queued push from the next)
+					bo.line  <= 1'b1; bo.rd <= 1'b0; bo.tt <= TT_NORMAL; bo.tm <= TM_PUSH;
+					bo.upa   <= 2'd0; bo.ci <= 1'b0; bo.lock <= 1'b0; bo.locke <= 1'b0;
+					bo.ack   <= 2'd0; bo.tln <= w;
+					bo_pa    <= {tq_b[w], s, 4'd0};
+					bo_left  <= 3'd4;
+					bo_line  <= dq_w;
+					bo_err   <= 1'b0;
+					bo_got   <= 4'd0;
+					bo_tci   <= 1'b0;
+					bo_avec  <= 1'b0;
+					bo_rd    <= '0;
+					bo_ingnt <= 1'b0;
+					e_ret    <= nxt;
+					e_sret   <= nxt;
+					e_breq   <= 1'b1;
+					e_st     <= E_BUS_W;
+				end
+				else begin
+					pv_v     <= 1'b1;
+					pv_line  <= dq_w;
+					pv_lpa   <= {tq_b[w], s};
+					pv_dirty <= 1'b1;
+					pv_tln   <= w;
+					e_sret   <= nxt;
+					e_st     <= E_PUSHV_B;
+				end
+			end
+			else if (m && mt_op == MT_CPUSH && sc_ld[w]) begin
 				// push (it is invalidated with the push)
 				pe_mmu[3] <= 1'b1;
 				f_set   <= s;
@@ -2573,6 +2634,7 @@ always_ff @(posedge clk) begin
 				if ((mt_scope == 2'd1 && w == 2'd3) || &ms_i) e_st <= E_M_IC;
 				else begin
 					ms_i <= ms_i + 1'd1;
+					if (FAST_CPUSH) f_way <= w + 2'd1;
 					e_st <= (w == 2'd3) ? E_M_SCAN : E_M_SCAN2;
 				end
 			end

@@ -90,6 +90,21 @@ task automatic perf_check(input integer runs);
 `endif
 endtask
 
+// +TRACE_PUSH: one line per clock of the first CPUSHA pushes in the
+// measured window of +TRACE_CASE (first run only)
+integer tpush_left = 60;
+always @(posedge clk)
+    if ($test$plusargs("TRACE_PUSH") && profile_active && profile_name[trace_case] != "" &&
+        dut.cpu_instruction_pc >= profile_start[trace_case] - 'h40 &&
+        dut.cpu_instruction_pc <= profile_end[trace_case] && tpush_left > 0 &&
+        (dut.cpu.cpu.dmu.e_st.name() != "E_IDLE" && dut.cpu.cpu.dmu.pv_for == 2)) begin
+        tpush_left--;
+        $display("TPUSH %0d e=%s biu=%s breq=%b back=%b bw=%b ba=%h mreq=%b mack=%b mw=%b wp=%b",
+                 profile_cycles, dut.cpu.cpu.dmu.e_st.name(), dut.cpu.cpu.biu.st.name(),
+                 dut.bus_req, dut.bus_ack, dut.bus_write, dut.bus_addr,
+                 mem_req, mem_ack, mem_write, mem_wp_valid);
+    end
+
 // +TRACE_VRAM_RD: one line per clock through a few iterations of one case
 // (+TRACE_CASE=n, default 7, the masked update; first run only)
 integer trace_left = 0, trace_case = 7;
