@@ -22,17 +22,17 @@ Updated 2026-11-04.
 
 - Guest: 7.5.3 CD install to SCSI HDD, 7.5.5 update via floppy, reboots and
   memory changes work.
-- Floppy catalog corruption unresolved; regressions do not reproduce it.
-  Trace build on `diag/swim2-trace` fits (positive slack). See `SWIM2_TRACE.md`.
-- `diag/swim2-trace` commit `9ed2fd9` mixes the scale/AR and docs changes
-  with the trace qsf lines. Return only non-trace changes to the candidate.
+- Floppy: `rtl/lc475_swim2.v` drives the SE/30 SuperDrive and image chain
+  through `rtl/lc475_floppy.v`. Slot 6 uses standard Main image I/O.
+  The catalog failure and trace build concerned the retired controller.
 - Latest candidate fit (`5ea79ea`): 75% ALMs, 91% RAM blocks, positive slack.
 - Unrecorded: CPU execution tests (`tests/run_cpu040.sh` smoke/lc040/machine/
   mmu), matched resource comparison with `main`.
 
 ## Next
 
-1. Hardware capture of the floppy failure; decode, then fix with regression.
+1. Check catalog persistence on a disposable Install 01 image after eject,
+   remount and reboot.
 2. Performance baseline: Speedometer 3 + Machine Report from a real LC 475
    (Elle sourcing), matched setup. Target is real 25 MHz behavior; slower
    points at the memory path, faster means MEMCjr wait states. A CPU-upgrade

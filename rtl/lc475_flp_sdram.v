@@ -6,14 +6,12 @@
 // dk_req, address and data until dk_ack rises; dk_ack stays up until
 // dk_req falls (se30_sdram.v's dk port).  The LC 475 has one SDRAM beat
 // port (32-bit, byte enables), which the machine uses; this module shares
-// it between the machine and dk_*, as swim2_memory.sv shared it with the
-// SWIM II stack - the same states, the same image region, the machine's
-// beat passed through in the clock it is selected.
+// it between the machine and dk_*. Machine beats pass through on selection.
 //
 //   The image: dk word w at byte IMAGE_BASE + 2w, big-endian - word w's
 //   high byte is the lower address.  IMAGE_BASE is above every populated
 //   MEMCjr bank except the 64 MB rank of the 68 and 100 MB options, which
-//   sits at 64-128 MiB (swim2_memory.sv); the SE/30 chain's words stay
+//   sits at 64-128 MiB; the SE/30 chain's words stay
 //   below 2^20 (a 1.44 MB image and its tag region), so 36-38 MiB.
 //   memory_ready: hps_io's sdram_sz reports a 64 or 128 MB module.  Until
 //   then dk requests wait (the loader's mount waits with them).

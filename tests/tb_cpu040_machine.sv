@@ -221,8 +221,8 @@ end
 `endif
 
 `ifdef RAM_SDRAM
-// RAM through the hardware chain, as MacLC475.sv wires it with SWIM2 and
-// FLOPPY_SE30: the machine's RAM beats pass the floppy arbiter
+// RAM through the hardware chain, as MacLC475.sv wires it with SWIM2:
+// the machine's RAM beats pass the floppy arbiter
 // (rtl/lc475_flp_sdram.v, its dk side idle), then rtl/sdram_beat32.sv (the
 // retained line, the posted-write FIFO and push port, wq_room) and
 // rtl/sdram.sv at clk_ram = 3 x clk on the same edges, against a pin-level
