@@ -476,7 +476,9 @@ always @(posedge clk) begin
         if (halted || fault || dut.cpu_stall_flt || dut.cpu_berr)
             $fatal(1, "Machine fault at PC %h", dut.cpu_instruction_pc);
         if (mem_wp_valid) begin
-`ifndef RAM_SDRAM
+`ifdef RAM_SDRAM
+            if (sdr.wq_full) $fatal(1, "Posted write overflowed SDRAM FIFO");
+`else
             if (!room) $fatal(1, "Posted write ignored FIFO backpressure");
 `endif
             write_ram({mem_wp_addr, 2'b00}, mem_wp_be, mem_wp_data);

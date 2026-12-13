@@ -204,7 +204,7 @@ reg overlay;
 reg wr_split_pend;
 
 // bring-up switch [1]: the retained SDRAM line as if it were never valid
-wire        line_valid_sw   = mem_line_valid   && !dbg_sw[1];
+wire        line_valid_sw   = mem_line_valid && !mem_wp_valid && !dbg_sw[1];
 wire        line_pending_sw = mem_line_pending && !dbg_sw[1];
 wire        cache_ram_line_valid;
 
@@ -223,6 +223,7 @@ wire  [1:0] bus_size;
 wire [31:0] bus_addr, bus_wdata;
 wire  [2:0] bus_fc;
 wire        bus_ack;
+wire        bus_store_pending, bus_ram_wr_now;
 wire        bus_vram_wr_now;
 wire [31:0] bus_rdata;
 wire        bus_ack_adapter;
@@ -254,7 +255,7 @@ wire [31:0] bus_tail_data  = (bus_tail_lw == 2'd0) ? mem_line_data[127:96] :
 	                         (bus_tail_lw == 2'd1) ? mem_line_data[95:64]  :
 	                         (bus_tail_lw == 2'd2) ? mem_line_data[63:32]  :
 	                                                 mem_line_data[31:0];
-assign bus_ack   = bus_line_ack || bus_tail_ack || bus_miss_ack || bus_ack_adapter || bus_vram_wr_now;
+assign bus_ack   = bus_line_ack || bus_tail_ack || bus_miss_ack || bus_ack_adapter || bus_ram_wr_now || bus_vram_wr_now;
 assign bus_rdata = bus_line_ack ? bus_line_rdata :
 	               bus_tail_ack ? bus_tail_data  :
 	               bus_miss_ack ? bus_miss_rdata : bus_rdata_adapter;
@@ -393,6 +394,7 @@ wombat_cpu #(.AP040_HAS_FPU(AP040_HAS_FPU)) cpu (
 	.bus_addr(bus_addr),
 	.bus_wdata(bus_wdata),
 	.bus_fc(bus_fc),
+	.bus_store_pending(bus_store_pending),
 	.bus_ack(bus_ack),
 	.bus_rdata(bus_rdata),
 	.bus_line_more(bus_line_more),
@@ -847,13 +849,8 @@ wire [31:0] bus_next_data = bus_next_rom ?
 	                                                 mem_line_data[31:0]);
 
 // A RAM write inside one longword -- the store buffer's drain -- goes
-// straight into the bridge's write FIFO: registered here, acknowledged next
-// clock through bus_miss_ack, with no wombat_bus32 beat and no S_MEM wait.
-// It used to take the adapter, S_MEM and the bridge's registered
-// completion in turn, about six clocks a store, which is what bounded
-// Whetstone's store stream on hardware.  Every RAM read (CPU, walker, SONIC
-// DMA) waits in the bridge until the FIFO has drained, and a push drops the
-// retained line, so ordering is the bridge's as before.
+// straight into the bridge's write FIFO. Mask the retained line while
+// the registered push lands, before the bridge invalidates it.
 wire  [2:0] bus_wr_bytes = (bus_size == 2'd0) ? 3'd1 : (bus_size == 2'd1) ? 3'd2 : 3'd4;
 wire  [2:0] bus_wr_end   = {1'b0, bus_addr[1:0]} + bus_wr_bytes;
 wire [31:0] bus_wr_left  = (bus_size == 2'd0) ? {bus_wdata[7:0], 24'd0} :
@@ -971,6 +968,8 @@ localparam VRAM_WR_NOW = 0;
 `else
 localparam VRAM_WR_NOW = 1;
 `endif
+// Only queued RAM writes can retire on capture. Direct writes need TA after TS.
+assign bus_ram_wr_now = bus_store_pending && bus_wr_direct && !bus_wr_span && !dma_take;
 assign bus_vram_wr_now = (VRAM_WR_NOW != 0) && bus_vram_direct && !bus_wr_span && !dma_take;
 
 assign dbg_berr      = (svc == S_BERR);
@@ -1124,6 +1123,9 @@ always @(posedge clk) begin
 					mem_memsel     <= bus_vram_rd ? MSEL_VRAM : bus_rom_first ? MSEL_ROM : MSEL_RAM;
 					svc            <= S_MEM;
 				end
+				else if (bus_wr_direct && bus_wr_span && mem_wp_valid) begin
+					// Recheck both FIFO slots after the previous push lands.
+				end
 				else if (bus_wr_direct) begin
 					mem_wp_valid <= 1;
 					mem_wp_addr  <= bus_ram[29:0];
@@ -1137,7 +1139,7 @@ always @(posedge clk) begin
 						wr_split_be   <= 4'b1111 << (4'd8 - {1'b0, bus_wr_end});
 						wr_split_data <= bus_wr_left << {3'd4 - {1'b0, bus_addr[1:0]}, 3'd0};
 					end
-					else begin
+					else if (!bus_ram_wr_now) begin
 						bus_miss_ack   <= 1;
 						bus_miss_rdata <= 0;
 					end

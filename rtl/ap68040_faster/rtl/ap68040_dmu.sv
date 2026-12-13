@@ -94,7 +94,7 @@ module ap68040_dmu
 	parameter bit          DC1_SPLIT = 1,
 	// A store that misses and allocates its line (copyback) takes the two
 	// shortcuts a load's miss has: the line read goes to the bus from
-	// E_S_ACT with the victim's steps run during it (no E_FILL, E_FILLW,
+	// E_IDLE or E_S_ACT with victim selection in parallel (no E_FILL, E_FILLW,
 	// E_FILL_W, E_BUS), and with no dirty victim the fill's own result
 	// answers the lookup (no E_S_XL, E_S_XLW, E_S_XL2, E_S_ACT).  0: off.
 	parameter bit          FAST_STMISS = 1,
@@ -1389,6 +1389,32 @@ wire  [3:0]  etk_o    = etk_sp ? 4'd0 : e_va[3:0];
 wire  [2:0]  etk_n    = etk_sp ? 3'(nbytes(m2.r.msz) - sp_n0) : e_n;
 wire [31:0]  etk      = take(etk_line, etk_o, etk_n);
 
+// Collect the line in bo_line while fv selects and saves the victim.
+task automatic start_fill(input xres_t x, input logic [31:0] va);
+	fv       <= 2'd1;
+	bo.line  <= 1'b1;
+	bo.rd    <= 1'b1;
+	bo.tt    <= TT_NORMAL;
+	bo.tm    <= m2.r.smode ? TM_SDATA : TM_UDATA;
+	bo.upa   <= x.upa;
+	bo.ci    <= 1'b0;
+	bo.lock  <= 1'b0;
+	bo.locke <= 1'b0;
+	bo.ack   <= 2'd0;
+	bo.tln   <= victim(lve_q, rrc);
+	bo_pa    <= {x.pa[31:CSH+1], va[CSH:4], va[3:2], 2'b00};
+	bo_left  <= 3'd4;
+	bo_err   <= 1'b0;
+	bo_got   <= 4'd0;
+	bo_tci   <= 1'b0;
+	bo_avec  <= 1'b0;
+	bo_rd    <= '0;
+	bo_ingnt <= 1'b0;
+	e_ret    <= E_FILL_INS;
+	e_breq   <= 1'b1;
+	e_st     <= E_BUS_W;
+endtask
+
 always_ff @(posedge clk) begin
 	// a store's answer is kept until WB takes it (WB can be held in the
 	// cycle it comes), and e_wst_done keeps the engine from doing the store
@@ -1895,6 +1921,16 @@ always_ff @(posedge clk) begin
 					sp_dw  <= 1'b0;
 					sp_job <= 1'b0;
 					e_st   <= E_S_ACT;
+					// A fresh DC2 lookup already has the store's translation and miss.
+					if (FAST_STMISS && !e_job && m2.r.mem == M_ST && !m2.x.flt &&
+					    dc_en && !m2.r.pastc && !m2.r.noalloc && !bo_cancel &&
+					    m2.x.cm == 2'b01 && !m2.x.hit) begin
+						f_set  <= m2.r.a[CSH:4];
+						f_tag  <= m2.x.pa[31:CSH+1];
+						f_way  <= victim(lve_q, rrc);
+						e_sret <= E_S_XL;
+						start_fill(m2.x, m2.r.a);
+					end
 				end
 				if ((m2.r.mem == M_LD || m2.r.mem == M_RMW) && m2.x.ok && !m2.x.flt &&
 				    m2.x.pa[31:21] == 11'b1111_1001_000)
@@ -2149,30 +2185,7 @@ always_ff @(posedge clk) begin
 					e_sret <= E_S_XL;
 					e_st   <= E_FILL;
 					if (FAST_STMISS && !bo_cancel) begin
-						// the line read to the bus now, as a load's miss
-						// below: the victim's steps (fv) run during it
-						fv       <= 2'd1;
-						bo.line  <= 1'b1;
-						bo.rd    <= 1'b1;
-						bo.tt    <= TT_NORMAL;
-						bo.tm    <= m2.r.smode ? TM_SDATA : TM_UDATA;
-						bo.upa   <= e_x.upa;
-						bo.ci    <= 1'b0;
-						bo.lock  <= 1'b0;
-						bo.locke <= 1'b0;
-						bo.ack   <= 2'd0;
-						bo.tln   <= victim(lve_q, rrc);
-						bo_pa    <= {e_x.pa[31:CSH+1], e_va[CSH:4], e_va[3:2], 2'b00};
-						bo_left  <= 3'd4;
-						bo_err   <= 1'b0;
-						bo_got   <= 4'd0;
-						bo_tci   <= 1'b0;
-						bo_avec  <= 1'b0;
-						bo_rd    <= '0;
-						bo_ingnt <= 1'b0;
-						e_ret    <= E_FILL_INS;
-						e_breq   <= 1'b1;
-						e_st     <= E_BUS_W;
+						start_fill(e_x, e_va);
 					end
 				end
 				else e_st <= E_S_NEXT;
@@ -2198,33 +2211,7 @@ always_ff @(posedge clk) begin
 				f_way  <= victim(lve_q, rrc);
 				e_sret <= E_S_XL;
 				if (!bo_cancel) begin
-					// the line read goes to the bus now, what E_FILL_W and
-					// E_BUS would send 4 clocks later.  The line collects
-					// in bo_line and needs no way until E_FILL_INS, so the
-					// victim's steps (fv) run during the burst; E_FILL_INS
-					// waits for them.
-					fv       <= 2'd1;
-					bo.line  <= 1'b1;
-					bo.rd    <= 1'b1;
-					bo.tt    <= TT_NORMAL;
-					bo.tm    <= m2.r.smode ? TM_SDATA : TM_UDATA;
-					bo.upa   <= e_x.upa;
-					bo.ci    <= 1'b0;
-					bo.lock  <= 1'b0;
-					bo.locke <= 1'b0;
-					bo.ack   <= 2'd0;
-					bo.tln   <= victim(lve_q, rrc);   // (TLN: not wired out)
-					bo_pa    <= {e_x.pa[31:CSH+1], e_va[CSH:4], e_va[3:2], 2'b00};
-					bo_left  <= 3'd4;
-					bo_err   <= 1'b0;
-					bo_got   <= 4'd0;
-					bo_tci   <= 1'b0;
-					bo_avec  <= 1'b0;
-					bo_rd    <= '0;
-					bo_ingnt <= 1'b0;
-					e_ret    <= E_FILL_INS;
-					e_breq   <= 1'b1;
-					e_st     <= E_BUS_W;
+					start_fill(e_x, e_va);
 				end
 				else e_st <= E_FILL;
 			end
@@ -3413,7 +3400,7 @@ always_ff @(posedge clk) begin
 		default: e_st <= E_IDLE;
 		endcase
 
-		// the victim's steps of a fill requested from E_S_ACT, beside the
+		// the victim's steps of a fill requested from E_IDLE or E_S_ACT, beside the
 		// engine's bus wait: E_FILL's (skip a way a store still holds,
 		// then read the set through the stolen ports), E_FILLW's (the RAMs
 		// register it) and E_FILL_W's (a dirty victim into the push buffer,
@@ -3668,6 +3655,7 @@ wire  [7:0] lse_q = lse[lv_ra];
 assign lve_q = lse_q[3:0];
 always_comb
 	lv_ra = (sn_ph == SN_B)                            ? sn_pa[CSH:4] :
+	        (FAST_SSTART && FAST_STMISS && e_st == E_IDLE) ? m2.r.a[CSH:4] :
 	        (e_st == E_SP_2)                           ? CSB'(m2.r.a[CSH:4] + 1'd1) :
 	        (e_st == E_S_XL2 || e_st == E_S_ACT ||
 	         e_st == E_W_PART)                         ? e_va[CSH:4] :

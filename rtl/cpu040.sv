@@ -27,6 +27,7 @@ module cpu040
 	input [127:0] cache_line_data,
 	input         store_buffer_ok,
 
+	output        bus_store_pending,
 	output        bus_req,
 	output        bus_write,
 	output        bus_instr,
@@ -165,9 +166,10 @@ generate if (AP040_STORE_BUFFER != 0) begin : g_store_buffer
 		.m_req(bus_req), .m_write(bus_write), .m_instr(bus_instr),
 		.m_size(bus_size), .m_addr(bus_addr), .m_wdata(bus_wdata), .m_fc(bus_fc),
 		.m_ack(bus_ack), .m_rdata(bus_rdata), .m_err(berr), .m_line_more(bus_line_more),
-		.pending()
+		.pending(bus_store_pending)
 	);
 end else begin : g_no_store_buffer
+	assign bus_store_pending = 1'b0;
 	assign bus_req       = cpu_bus_req;
 	assign bus_write     = cpu_bus_write;
 	assign bus_instr     = cpu_bus_instr;

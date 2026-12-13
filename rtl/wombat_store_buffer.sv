@@ -304,7 +304,8 @@ always @(posedge clk) begin
 			if (m_err) drain_active <= 0;
 			// (count is the pre-pop depth: a read may pass one queued write,
 			// so with exactly one left and a read waiting, pause as before)
-			else if (m_ack) drain_active <= (count > 3'd2) ||
+			// A simultaneous push replaces the last entry without a gap.
+			else if (m_ack) drain_active <= push || (count > 3'd2) ||
 			                                ((count == 3'd2) && !(s_req && !buffer_req));
 		end
 		else if (!direct_active && (count != 0) && !direct_request &&
