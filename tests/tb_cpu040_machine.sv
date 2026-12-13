@@ -287,16 +287,19 @@ assign ln_pending = sdr_line_pending;
 // +SCAN_LINE=n clocks (794: 31.8 us at 25 MHz, the 480p line).  The pixels
 // are not checked: VRAM itself stays the BRAM model, so this is the
 // chip's occupancy and arbitration only.  0 (the default): no scanout.
+// +SCAN_START shifts vertical blank away from paired kit measurements.
 integer scan_bytes = 0, scan_line_clks = 794;
+integer scan_t = 0, scan_n = 0;
 initial begin
     void'($value$plusargs("SCAN=%d", scan_bytes));
     void'($value$plusargs("SCAN_LINE=%d", scan_line_clks));
+    if ($value$plusargs("SCAN_START=%d", scan_n) && (scan_n < 0 || scan_n >= 525))
+        $fatal(1, "SCAN_START must be in 0..524");
 end
 wire        sc_req, sc_urgent, sc_take, sc_wvalid, sc_done;
 wire [26:4] sc_addr;
 wire  [1:0] sc_widx;
 wire [31:0] sc_wdata;
-integer     scan_t = 0, scan_n = 0;
 reg         scan_req = 0, scan_swap = 0;
 reg  [20:0] scan_addr = 0;
 always @(posedge clk) begin
