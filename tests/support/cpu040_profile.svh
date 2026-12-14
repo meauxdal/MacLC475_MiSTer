@@ -1,5 +1,5 @@
 // Included by tb_cpu040_machine. Synthetic workloads, not Speedometer scores.
-localparam PROFILE_CASES = 25;
+localparam PROFILE_CASES = 27;
 string profile_name [0:PROFILE_CASES-1];
 reg [31:0] profile_start [0:PROFILE_CASES-1], profile_end [0:PROFILE_CASES-1];
 integer profile_iters [0:PROFILE_CASES-1];  // warm iterations measured
@@ -139,7 +139,7 @@ end
 
 task automatic profile_loop(input integer which);
     integer loop_pc;
-    // cases 11-24: RAM in copyback mode (DTT0 over the low 16 MB, as Mac OS
+    // cases 11-26: RAM in copyback mode (DTT0 over the low 16 MB, as Mac OS
     // runs it on an 040); the others keep the default write-through mode
     if (which >= 11) begin
         emit16('h203C); emit32('h0000C020); // MOVE.L #DTT0,D0
@@ -155,7 +155,7 @@ task automatic profile_loop(input integer which);
     emit16('h227C); emit32(which >= 16 ? 'h20000 : which == 15 ? 'h1C000 : which == 14 ? 'h14000 : which == 10 ? 'hF9008000 : which == 9 ? 'hF9007000 : 'hF9003000); // MOVEA.L #a,A1
     emit16('h7000); // MOVEQ #0,D0
     // cases 17 and 18 walk 64 lines, one a set, so they never evict their own;
-    // 19-24 repeat the timing kit's whole turn (setup and walk) eight times
+    // 19-26 repeat the timing kit's whole turn (setup and walk) eight times
     profile_iters[which] = (which >= 19) ? 8 : (which >= 17) ? 63 : 255;
     emit16('h323C); emit16(16'(profile_iters[which])); // MOVE.W #n,D1
     if (which >= 17 && $test$plusargs("PROFILE_MMU")) begin
@@ -283,7 +283,7 @@ task automatic profile_loop(input integer which);
             emit16('h2011); // MOVE.L (A1),D0
             emit16('h43E9); emit16(16); // LEA 16(A1),A1
         end
-        19, 20, 21, 22, 23, 24: begin
+        19, 20, 21, 22, 23, 24, 25, 26: begin
             // The timing kit's method (tests/timing/gen.py, HW): a row is
             // K turns of setup + walk less K turns of setup alone.  The
             // setup is the kit's fillc: CPUSHA DC, then 256 lines read at
@@ -291,23 +291,27 @@ task automatic profile_loop(input integer which);
             // set.  So a store-miss row also carries the CPUSHA push of the
             // dirty line its store left, which the setup-only turn has not.
             // 22-24 are the same with the kit's dirty fill (stores, so the
-            // walk's victims are dirty and pushed inside it).
+            // walk's victims are dirty and pushed inside it).  25 and 26
+            // walk with ADDQ.L #1,(A1), the kit's read-modify-write miss
+            // row, against setup 21 (clean) and 24 (dirty).
             profile_name[which] = which == 19 ? "kit turn: clean setup + store-miss walk" :
                                   which == 20 ? "kit turn: clean setup + read-miss walk" :
                                   which == 21 ? "kit turn: clean setup alone" :
                                   which == 22 ? "kit turn: dirty setup + store-miss walk" :
                                   which == 23 ? "kit turn: dirty setup + read-miss walk" :
-                                                "kit turn: dirty setup alone";
+                                  which == 24 ? "kit turn: dirty setup alone" :
+                                  which == 25 ? "kit turn: clean setup + ADDQ RMW-miss walk" :
+                                                "kit turn: dirty setup + ADDQ RMW-miss walk";
             emit16('hF478); // CPUSHA DC
             emit16('h247C); emit32('h30000); // MOVEA.L #$30000,A2
             emit16('h343C); emit16(255); // MOVE.W #255,D2
-            emit16(which >= 22 ? 'h2483 : 'h2612); // MOVE.L D3,(A2) / MOVE.L (A2),D3
+            emit16(which >= 22 && which != 25 ? 'h2483 : 'h2612); // MOVE.L D3,(A2) / MOVE.L (A2),D3
             emit16('h45EA); emit16(16); // LEA 16(A2),A2
             emit16('h51CA); emit16('hFFF8); // DBRA D2,*-6
             if (which != 21 && which != 24) begin
                 emit16('h227C); emit32('h20000); // MOVEA.L #$20000,A1
                 emit16('h383C); emit16(63); // MOVE.W #63,D4
-                emit16(which == 19 || which == 22 ? 'h2280 : 'h2A11); // MOVE.L D0,(A1) / MOVE.L (A1),D5
+                emit16(which == 19 || which == 22 ? 'h2280 : which >= 25 ? 'h5291 : 'h2A11); // MOVE.L D0,(A1) / ADDQ.L #1,(A1) / MOVE.L (A1),D5
                 emit16('h43E9); emit16(16); // LEA 16(A1),A1
                 emit16('h51CC); emit16('hFFF8); // DBRA D4,*-6
             end
@@ -334,7 +338,7 @@ task automatic profile_loop(input integer which);
         0: expected[which] = 1024;
         1,4,5,11,12,13: expected[which] = 256;
         2,3: expected[which] = 'h12345678;
-        6,8,9,10,14,15,16,17,18,19,20,21,22,23,24: expected[which] = 0;
+        6,8,9,10,14,15,16,17,18,19,20,21,22,23,24,25,26: expected[which] = 0;
         7: expected[which] = 'h0000ABCD;
     endcase
 endtask
@@ -512,6 +516,9 @@ task automatic run_profile;
         $display("PROFILE: kit method, copyback, dirty victims: store miss %0.3f, read miss %0.3f cycles a line",
                  real'(profile_case_cycles[22] - profile_case_cycles[24]) / real'(64 * profile_iters[19]),
                  real'(profile_case_cycles[23] - profile_case_cycles[24]) / real'(64 * profile_iters[19]));
+        $display("PROFILE: kit method, copyback, ADDQ.L #1,(A1) miss: clean victim %0.3f, dirty victim %0.3f cycles a line",
+                 real'(profile_case_cycles[25] - profile_case_cycles[21]) / real'(64 * profile_iters[19]),
+                 real'(profile_case_cycles[26] - profile_case_cycles[24]) / real'(64 * profile_iters[19]));
         wait (dut.cpu_instruction_pc == done_pc);
         repeat (40) @(negedge clk);
 `ifdef VRAM_DDR3
