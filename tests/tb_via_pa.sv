@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Elle Ball
+
 // tb_via_pa: VIA Port A read-back.  Output pins must read the output latch,
 // input pins the pin level (MAME 6522 input_pa(); MacLC 6c8438ff).  Checks
 // ORA ($1) and ORA-no-handshake ($F) across DDRA settings, plus a BSET-style

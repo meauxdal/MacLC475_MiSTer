@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Elle Ball
 """Compare two runs of the timing suite, row by row, in CPU cycles.
 
 Usage:

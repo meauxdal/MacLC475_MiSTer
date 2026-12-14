@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 Elle Ball */
+
 /* timing_bench_main.c -- supervisor-mode timing bench (LC 475 addition).
  *
  * Runs the instruction and memory timing kernels of tests/timing/gen.py

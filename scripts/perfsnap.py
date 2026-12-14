@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Elle Ball
+
 import mmap, os, struct, time
 fd = os.open("/dev/mem", os.O_RDONLY | os.O_SYNC)
 m = mmap.mmap(fd, 4096, mmap.MAP_SHARED, mmap.PROT_READ, offset=0x27F00000)

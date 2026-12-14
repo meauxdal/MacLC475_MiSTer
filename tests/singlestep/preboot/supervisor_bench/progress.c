@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 Elle Ball */
+
 /* progress.c -- crash resume for the all-in-one pre-boot disk (see
  * progress.h). The tester never sends photos or answers, so a hang must
  * cost as little as possible and be recorded on the disk itself: the

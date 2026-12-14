@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 Elle Ball */
+
 /* progress.h -- crash resume for the all-in-one pre-boot disk.
  *
  * A 512-byte /Progress file records, per suite, whether it is pending,

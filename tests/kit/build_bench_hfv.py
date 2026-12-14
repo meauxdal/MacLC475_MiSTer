@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Elle Ball
 """Build the System 7.5.5 benchmark volume for the real LC 475 test kit.
 
 Reads a clean System 7.5.5 HFS volume and the four tools from the local

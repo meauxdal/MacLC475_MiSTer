@@ -9,3 +9,15 @@ ROM images are not provided.
 ## Status
 
 WIP
+
+## License
+
+This core is distributed under the GNU General Public License, version 2 or (at your option) any later version; see [LICENSE](LICENSE). Individual files keep the notices of their authors.
+
+Files written for this core that carry an `SPDX-License-Identifier: GPL-2.0-or-later` header are Copyright (C) 2026 Elle Ball.
+
+Other people's work in this repository:
+
+- The core started from the Macintosh Quadra 800 core, [alanswx/MacQuadra800_MiSTer](https://github.com/alanswx/MacQuadra800_MiSTer), by Dani, Alan Steremberg and contributors. That includes the 68040 CPU, the DDR3 VRAM, store buffer and ROM cache, and `tests/singlestep` (see [its UPSTREAM.md](tests/singlestep/UPSTREAM.md); the LC 475 additions there are marked in each file).
+- Daniel Baum wrote the SWIM2, the floppy chain, the SDRAM VRAM path and many of the timing benches.
+- The `se30_*` modules come from db0's MacSE30_MiSTer core.

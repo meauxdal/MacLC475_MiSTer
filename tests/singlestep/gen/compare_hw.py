@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Elle Ball
 """Diff two runs of the hw probe suite (supervisor_bench/hw_bench_main.c).
 
 Usage:

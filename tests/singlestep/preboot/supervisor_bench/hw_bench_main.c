@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 Elle Ball */
+
 /* hw_bench_main.c -- LC 475 hardware probe suite (LC 475 addition).
  *
  * Records what the machine's own hardware answers, as raw values, so a

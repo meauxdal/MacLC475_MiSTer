@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 Elle Ball */
+
 /* exc_frame.h -- exception stack frame capture and FPU detection, shared
  * by the supervisor benches (LC 475 additions, see tests/singlestep/
  * UPSTREAM.md).

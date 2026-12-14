@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Elle Ball
+
 // tb_adb_device: the adb_device wrapper (rtl/adb_device.sv) at the core's
 // 25 MHz, with the line formed as cuda_board.sv forms it (the devices'
 // release ANDed with the host's pull).  The engines themselves are held to

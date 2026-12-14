@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Elle Ball
+
 # perflog.ps1 -- record the perf counters over SSH, then print the report.
 #
 #   .\scripts\perflog.ps1                 # record until Ctrl-C
