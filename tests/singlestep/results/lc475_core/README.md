@@ -51,3 +51,11 @@ Scored against the real Quadra 800 (`results/allinone/*_hardware_quadra800_2026-
 - Kit copyback miss rows (silicon / A71 / A77): clean store 17.40 / 31.77 / 23.08, clean read 12.43 / 14.02 / 13.95, dirty store 17.48 / 29.21 / 23.37, dirty read 12.27 / 14.70 / 16.16.
 - Now faster than silicon in write-through only: MOVEM.L 14 regs out and back 72.0 (real 91.5, A71 107.0), MOVEM.L D0-D3 22.0 (30.4), A-line/RTE 58.9 (65.3). The copyback rows match silicon (MOVEM 33.0 against 33.1), so the gap is in write-through store bursts: about 2.8 clocks extra per store against silicon's 4.1.
 - Unchanged in both: `EXG D0,D1` 3.00 against 0.96 real and `EXG A0,A1` 3.00 against 2.00. One copyback section's empty-marker row reads 2.00 on A77 (0 on A71).
+
+`*_core_A78_kit2_36MB_2026-12-13.jsonl` (with its `progress_` file): a fresh kit 2 disk on `MacLC475_A78_20261213.rbf` (DMU `EARLY_ST`, `FAST_LDMISS` and same-clock store release, 0d3f9f3) at 36 MB on the bedroom MiSTer. It finished in one boot with no hangs, and `ENV` matches silicon.
+
+- cpu, fpu, saverestore, integration and mmu_full are byte-identical to A77. hw differs only in run-to-run values (VIA timer reads, tick phase, uninitialised memory in MAP).
+- timing against silicon (geometric mean, 200 rows per mode): write-through 0.946x, copyback 0.998x. The write-through MOVEM, A-line and EXG rows are unchanged from A77.
+- Kit copyback miss rows (silicon / A77 / A78; the profile-sdram bench predicted 19.18 / 13.12 / 21.20 / 15.08 for A78): clean store 17.40 / 23.08 / 19.28, clean read 12.43 / 13.95 / 13.18, dirty store 17.48 / 23.37 / 20.98, dirty read 12.27 / 16.16 / 14.86. The clean rows now fall inside the compare tool's tolerance. Every row landed within 0.3 of the bench except dirty read, which came in 0.2 under it.
+- The ADDQ.L #1,(A1) miss rows (read-modify-write) did not move: clean 24.19 (A77 23.99, real 19.40), dirty 24.32 (24.27, real 17.46). The early store answer doesn't help a store that follows its own load miss in the same instruction. This is now the largest kit miss-row gap.
+- Also faster than A77: sort line partition cold 56363 (A77 57546, real 42935) and warm 71882 (73478, real 56310); miss then next long word 17.45 (18.08, real 13.49).

@@ -1,0 +1,413 @@
+{"name":"ENV","ok":1,"base":1048576,"via":1357905920,"rom":1082130432,"scrnbase":1368395776,"screenrow":1024,"vram_test":1368702976,"memtop":37748736,"bufptr":37701888,"heapend":99280,"sp":524168,"cacr":2147516416,"tc":49152,"itt0":4177576032,"itt1":2155855936,"dtt0":4177576032,"dtt1":2155855936,"n_tests":206}
+{"name":"(empty: marker overhead)","suite":1,"mode":"wt","units":1,"um":0,"bsetup":1,"K":4000,"cal":[5,5],"vec_cal":0,"ticks":[381,380],"vec":0}
+{"name":"MOVE.L D0,D1","suite":1,"mode":"wt","units":64,"um":1,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[4671,213],"vec":0}
+{"name":"ADD.L D0,D1","suite":1,"mode":"wt","units":64,"um":1,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[4672,214],"vec":0}
+{"name":"ADDQ.L #1,D0","suite":1,"mode":"wt","units":64,"um":1,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[4671,214],"vec":0}
+{"name":"MOVE.L (A0),D0","suite":1,"mode":"wt","units":64,"um":1,"bsetup":1,"K":2000,"cal":[10,5],"vec_cal":0,"ticks":[4268,255],"vec":0}
+{"name":"MOVE.L D0,(A0)","suite":1,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1333,"cal":[15,5],"vec_cal":0,"ticks":[10783,172],"vec":0}
+{"name":"MOVE.L (A0)+,D0","suite":1,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1333,"cal":[15,5],"vec_cal":0,"ticks":[2851,172],"vec":0}
+{"name":"MOVE.L 4(A0),D0","suite":1,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1666,"cal":[12,5],"vec_cal":0,"ticks":[3561,213],"vec":0}
+{"name":"MOVE.L D0,4(A0)","suite":1,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1052,"cal":[19,5],"vec_cal":0,"ticks":[8515,136],"vec":0}
+{"name":"MOVE.L (A0),(A1)","suite":1,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1176,"cal":[17,5],"vec_cal":0,"ticks":[11910,189],"vec":0}
+{"name":"ADD.L 4(A0),D0","suite":1,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[3289,197],"vec":0}
+{"name":"ADD.L D0,(A0)","suite":1,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1052,"cal":[19,5],"vec_cal":0,"ticks":[12664,137],"vec":0}
+{"name":"ADDQ.L #1,(A0)","suite":1,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1052,"cal":[19,5],"vec_cal":0,"ticks":[12664,137],"vec":0}
+{"name":"CLR.L (A0)","suite":1,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1250,"cal":[16,5],"vec_cal":0,"ticks":[10113,162],"vec":0}
+{"name":"TST.L (A0)","suite":1,"mode":"wt","units":64,"um":1,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[4741,283],"vec":0}
+{"name":"LEA 4(A0),A1","suite":1,"mode":"wt","units":64,"um":2,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[5915,184],"vec":0}
+{"name":"MOVE.L (A0,D1.L*4),D0","suite":1,"mode":"wt","units":64,"um":3,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[9597,246],"vec":0}
+{"name":"MOVE.L D0,-(A7) / MOVE.L (A7)+,D0","suite":1,"mode":"wt","units":64,"um":2,"bsetup":1,"K":869,"cal":[23,5],"vec_cal":0,"ticks":[12289,87],"vec":0}
+{"name":"MOVEA.L (A0),A0 (pointer chase)","suite":1,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1666,"cal":[12,5],"vec_cal":0,"ticks":[10445,318],"vec":0}
+{"name":"SWAP D0","suite":1,"mode":"wt","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[9126,213],"vec":0}
+{"name":"EXT.L D0","suite":1,"mode":"wt","units":64,"um":1,"bsetup":1,"K":2500,"cal":[8,5],"vec_cal":0,"ticks":[5255,240],"vec":0}
+{"name":"LSL.L #2,D0","suite":1,"mode":"wt","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[9126,214],"vec":0}
+{"name":"ASL.L #2,D0","suite":1,"mode":"wt","units":64,"um":3,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[11113,176],"vec":0}
+{"name":"LSR.L D1,D0","suite":1,"mode":"wt","units":64,"um":3,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[11170,233],"vec":0}
+{"name":"MULU.W D1,D0","suite":1,"mode":"wt","units":16,"um":14,"bsetup":1,"K":1666,"cal":[12,5],"vec_cal":0,"ticks":[11959,266],"vec":0}
+{"name":"MULS.L D1,D0","suite":1,"mode":"wt","units":16,"um":20,"bsetup":1,"K":1111,"cal":[18,5],"vec_cal":0,"ticks":[11319,178],"vec":0}
+{"name":"MOVE.L D2,D0 / DIVU.W D1,D0","suite":1,"mode":"wt","units":16,"um":28,"bsetup":1,"K":1052,"cal":[19,5],"vec_cal":0,"ticks":[14937,170],"vec":0}
+{"name":"MOVE.L D2,D0 / DIVU.L D1,D0","suite":1,"mode":"wt","units":16,"um":45,"bsetup":1,"K":714,"cal":[28,5],"vec_cal":0,"ticks":[16225,117],"vec":0}
+{"name":"BNE.W not taken / MOVEQ","suite":1,"mode":"wt","units":64,"um":4,"bsetup":1,"K":869,"cal":[23,5],"vec_cal":0,"ticks":[7093,87],"vec":0}
+{"name":"BNE.W taken (forward)","suite":1,"mode":"wt","units":64,"um":2,"bsetup":1,"K":833,"cal":[24,5],"vec_cal":0,"ticks":[3832,83],"vec":0}
+{"name":"BRA.W (forward)","suite":1,"mode":"wt","units":64,"um":2,"bsetup":1,"K":800,"cal":[25,5],"vec_cal":0,"ticks":[3682,80],"vec":0}
+{"name":"loop: SUBQ.L #1,D0 / BNE.S (x100)","suite":1,"mode":"wt","units":100,"um":3,"bsetup":1,"K":833,"cal":[24,5],"vec_cal":0,"ticks":[8044,109],"vec":0}
+{"name":"loop: DBRA D0 (x100)","suite":1,"mode":"wt","units":100,"um":3,"bsetup":1,"K":1111,"cal":[18,5],"vec_cal":0,"ticks":[10762,144],"vec":0}
+{"name":"loop: MOVE.L (A0)+,(A1)+ / DBRA (x100)","suite":1,"mode":"wt","units":100,"um":5,"bsetup":1,"K":689,"cal":[29,5],"vec_cal":0,"ticks":[13247,135],"vec":0}
+{"name":"loop: alternating BEQ (ADDQ/MOVE/AND/BEQ/[MOVEQ]/DBRA x100)","suite":1,"mode":"wt","units":100,"um":9,"bsetup":1,"K":384,"cal":[52,5],"vec_cal":0,"ticks":[18174,77],"vec":0}
+{"name":"BSR.W / RTS","suite":1,"mode":"wt","units":32,"um":7,"bsetup":1,"K":1250,"cal":[16,5],"vec_cal":0,"ticks":[10151,122],"vec":0}
+{"name":"JSR (A2) / RTS","suite":1,"mode":"wt","units":32,"um":8,"bsetup":1,"K":1250,"cal":[16,5],"vec_cal":0,"ticks":[12619,122],"vec":0}
+{"name":"LINK A6,#-8 / UNLK A6","suite":1,"mode":"wt","units":32,"um":5,"bsetup":1,"K":1176,"cal":[17,5],"vec_cal":0,"ticks":[9552,115],"vec":0}
+{"name":"MOVEM.L D0-D7/A0-A5,-(A7) / MOVEM.L (A7)+,same","suite":1,"mode":"wt","units":16,"um":33,"bsetup":1,"K":454,"cal":[44,5],"vec_cal":0,"ticks":[16439,47],"vec":0}
+{"name":"A-line trap / ADDQ.L #2,2(A7) / RTE","suite":1,"mode":"wt","units":16,"um":31,"bsetup":1,"K":540,"cal":[37,5],"vec_cal":0,"ticks":[16013,56],"vec":0}
+{"name":"TRAP #0 / RTE","suite":1,"mode":"wt","units":16,"um":29,"bsetup":1,"K":625,"cal":[32,5],"vec_cal":0,"ticks":[16025,64],"vec":0}
+{"name":"NOP","suite":1,"mode":"wt","units":16,"um":8,"bsetup":1,"K":1666,"cal":[12,5],"vec_cal":0,"ticks":[10185,161],"vec":0}
+{"name":"D-cache read miss: MOVE.L (A3),D0 / LEA 16(A3),A3","suite":1,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":16,"cal":[44,5],"vec_cal":0,"ticks":[426,6],"vec":0}
+{"name":"D-cache write miss: MOVE.L D0,(A4) / LEA 16(A4),A4","suite":1,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":16,"cal":[22,5],"vec_cal":0,"ticks":[174,6],"vec":0}
+{"name":"MOVE.L (A0),(A1), other set","suite":1,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1111,"cal":[18,5],"vec_cal":0,"ticks":[11253,179],"vec":0}
+{"name":"MOVE.L D0,(A1) / MOVE.L (A0),D1, other set","suite":1,"mode":"wt","units":64,"um":2,"bsetup":1,"K":952,"cal":[21,5],"vec_cal":0,"ticks":[9706,154],"vec":0}
+{"name":"MOVE.L D0,(A1) / ADD.L D2,D3 / MOVE.L (A0),D1, other set","suite":1,"mode":"wt","units":64,"um":3,"bsetup":1,"K":833,"cal":[24,5],"vec_cal":0,"ticks":[10165,135],"vec":0}
+{"name":"misaligned MOVE.L (A0),D0, line+6 (two half-lines)","suite":1,"mode":"wt","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[4741,284],"vec":0}
+{"name":"misaligned MOVE.L (A0),D0, line+14 (two lines)","suite":1,"mode":"wt","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[9126,283],"vec":0}
+{"name":"misaligned MOVE.L D0,(A0), line+2 (one line)","suite":1,"mode":"wt","units":64,"um":1,"bsetup":1,"K":909,"cal":[22,5],"vec_cal":0,"ticks":[12824,119],"vec":0}
+{"name":"misaligned MOVE.L D0,(A0), line+14 (two lines)","suite":1,"mode":"wt","units":64,"um":2,"bsetup":1,"K":377,"cal":[53,5],"vec_cal":0,"ticks":[17431,52],"vec":0}
+{"name":"cold: MOVE.L (A0),D0 across two lines / LEA 16(A0),A0","suite":1,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":16,"cal":[73,5],"vec_cal":0,"ticks":[168,7],"vec":0}
+{"name":"cold: MOVE.L D0,(A0) across two lines / LEA 16(A0),A0","suite":1,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":16,"cal":[59,5],"vec_cal":0,"ticks":[751,7],"vec":0}
+{"name":"loop: MOVE.L (A0)+,(A1)+ / DBRA (x100), other set","suite":1,"mode":"wt","units":100,"um":5,"bsetup":1,"K":666,"cal":[30,5],"vec_cal":0,"ticks":[12784,130],"vec":0}
+{"name":"loop: same, source +1 (UM 5.5)","suite":1,"mode":"wt","units":100,"um":6,"bsetup":1,"K":769,"cal":[26,5],"vec_cal":0,"ticks":[14777,149],"vec":0}
+{"name":"loop: same, destination +1 (UM 5.25)","suite":1,"mode":"wt","units":100,"um":5,"bsetup":1,"K":327,"cal":[61,5],"vec_cal":0,"ticks":[18233,66],"vec":0}
+{"name":"loop: same, both +1 (UM 5.75)","suite":1,"mode":"wt","units":100,"um":6,"bsetup":1,"K":327,"cal":[61,5],"vec_cal":0,"ticks":[18245,66],"vec":0}
+{"name":"loop: MOVE.B (A0)+,(A1)+ / DBRA (x100)","suite":1,"mode":"wt","units":100,"um":5,"bsetup":1,"K":833,"cal":[24,5],"vec_cal":0,"ticks":[15979,161],"vec":0}
+{"name":"MOVE.L D0,(A0) / MOVE.L (A0),D1 (same long word)","suite":1,"mode":"wt","units":64,"um":2,"bsetup":1,"K":869,"cal":[23,5],"vec_cal":0,"ticks":[12317,114],"vec":0}
+{"name":"MOVE.L (A0),D0 / ADDQ.L #1,D0 / MOVE.L D0,(A0)","suite":1,"mode":"wt","units":64,"um":3,"bsetup":1,"K":769,"cal":[26,5],"vec_cal":0,"ticks":[12347,101],"vec":0}
+{"name":"MOVE.L (A0)+,D0 / MOVE.L D0,(A1)+, other set","suite":1,"mode":"wt","units":64,"um":2,"bsetup":1,"K":909,"cal":[22,5],"vec_cal":0,"ticks":[9214,147],"vec":0}
+{"name":"loop: LFSR-driven BCC (LSR/BCC/[EOR]/DBRA x100)","suite":1,"mode":"wt","units":100,"um":8,"bsetup":1,"K":500,"cal":[40,5],"vec_cal":0,"ticks":[16550,98],"vec":0}
+{"name":"LEA 4(PC),A0 / JMP (A0)","suite":1,"mode":"wt","units":32,"um":5,"bsetup":1,"K":1176,"cal":[17,5],"vec_cal":0,"ticks":[9811,115],"vec":0}
+{"name":"(empty: marker overhead)","suite":2,"mode":"wt","units":1,"um":0,"bsetup":1,"K":4000,"cal":[5,5],"vec_cal":0,"ticks":[380,381],"vec":0}
+{"name":"ADDA.L D0,A1","suite":2,"mode":"wt","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,4],"vec_cal":0,"ticks":[9126,214],"vec":0}
+{"name":"SUBA.L D0,A1","suite":2,"mode":"wt","units":64,"um":1,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[4671,214],"vec":0}
+{"name":"ADDA.L (A0),A1","suite":2,"mode":"wt","units":64,"um":2,"bsetup":1,"K":2000,"cal":[10,5],"vec_cal":0,"ticks":[8278,256],"vec":0}
+{"name":"MOVEA.L (A0),A1","suite":2,"mode":"wt","units":64,"um":1,"bsetup":1,"K":2500,"cal":[8,5],"vec_cal":0,"ticks":[5333,319],"vec":0}
+{"name":"MOVEA.W (A0),A1","suite":2,"mode":"wt","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[9196,283],"vec":0}
+{"name":"MOVE.L (A0)+,(A1)+","suite":2,"mode":"wt","units":64,"um":2,"bsetup":1,"K":689,"cal":[29,5],"vec_cal":0,"ticks":[6988,113],"vec":0}
+{"name":"MOVE.L 4(A0),8(A1)","suite":2,"mode":"wt","units":64,"um":2,"bsetup":1,"K":869,"cal":[23,5],"vec_cal":0,"ticks":[8808,141],"vec":0}
+{"name":"MOVE.L (A0),(A1), other set","suite":2,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1176,"cal":[17,5],"vec_cal":0,"ticks":[11909,189],"vec":0}
+{"name":"MOVE.L D0,(8,A0,D1.L)","suite":2,"mode":"wt","units":64,"um":3,"bsetup":1,"K":1052,"cal":[19,5],"vec_cal":0,"ticks":[8680,170],"vec":0}
+{"name":"ADD.L (8,A0,D1.L),D0","suite":2,"mode":"wt","units":64,"um":3,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[8912,229],"vec":0}
+{"name":"ADDQ.L #1,4(A0)","suite":2,"mode":"wt","units":64,"um":2,"bsetup":1,"K":952,"cal":[21,5],"vec_cal":0,"ticks":[11493,124],"vec":0}
+{"name":"ADDI.L #1,D0","suite":2,"mode":"wt","units":64,"um":1,"bsetup":1,"K":909,"cal":[22,5],"vec_cal":0,"ticks":[1923,91],"vec":0}
+{"name":"CMPI.L #1,4(A0)","suite":2,"mode":"wt","units":64,"um":2,"bsetup":1,"K":952,"cal":[21,5],"vec_cal":0,"ticks":[3955,124],"vec":0}
+{"name":"CMPA.L D0,A1","suite":2,"mode":"wt","units":64,"um":1,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[4671,214],"vec":0}
+{"name":"ROL.L #2,D0","suite":2,"mode":"wt","units":64,"um":3,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[11113,176],"vec":0}
+{"name":"ROR.L D1,D0","suite":2,"mode":"wt","units":64,"um":4,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[12535,197],"vec":0}
+{"name":"ROXL.L #1,D0","suite":2,"mode":"wt","units":64,"um":5,"bsetup":1,"K":1333,"cal":[15,5],"vec_cal":0,"ticks":[13496,130],"vec":0}
+{"name":"BTST #3,D0","suite":2,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[3239,149],"vec":0}
+{"name":"BTST D1,D0","suite":2,"mode":"wt","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[9126,214],"vec":0}
+{"name":"BSET #3,D0","suite":2,"mode":"wt","units":64,"um":3,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[9404,150],"vec":0}
+{"name":"BCLR D1,D0","suite":2,"mode":"wt","units":64,"um":4,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[12487,150],"vec":0}
+{"name":"BCHG #3,(A0)","suite":2,"mode":"wt","units":64,"um":3,"bsetup":1,"K":952,"cal":[21,5],"vec_cal":0,"ticks":[11524,124],"vec":0}
+{"name":"SEQ D0","suite":2,"mode":"wt","units":64,"um":2,"bsetup":1,"K":2000,"cal":[10,5],"vec_cal":0,"ticks":[8214,193],"vec":0}
+{"name":"EXG D0,D1","suite":2,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[11114,176],"vec":0}
+{"name":"EXG A0,A1","suite":2,"mode":"wt","units":64,"um":2,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[11113,176],"vec":0}
+{"name":"EXT.W D0","suite":2,"mode":"wt","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[9126,214],"vec":0}
+{"name":"NEG.L D0","suite":2,"mode":"wt","units":64,"um":1,"bsetup":1,"K":2222,"cal":[9,4],"vec_cal":0,"ticks":[4671,214],"vec":0}
+{"name":"ADDX.L D0,D1","suite":2,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[3823,176],"vec":0}
+{"name":"PEA (A0) / ADDQ.L #4,A7","suite":2,"mode":"wt","units":64,"um":3,"bsetup":1,"K":869,"cal":[23,5],"vec_cal":0,"ticks":[10573,114],"vec":0}
+{"name":"MOVE D0,CCR","suite":2,"mode":"wt","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[9126,214],"vec":0}
+{"name":"BFEXTU D0{4:8},D1","suite":2,"mode":"wt","units":64,"um":4,"bsetup":1,"K":1176,"cal":[17,5],"vec_cal":0,"ticks":[9549,116],"vec":0}
+{"name":"BFTST D0{4:8}","suite":2,"mode":"wt","units":64,"um":3,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[11594,139],"vec":0}
+{"name":"CMPM.L (A0)+,(A1)+","suite":2,"mode":"wt","units":64,"um":3,"bsetup":1,"K":1000,"cal":[20,5],"vec_cal":0,"ticks":[6189,161],"vec":0}
+{"name":"ABCD D0,D1","suite":2,"mode":"wt","units":64,"um":3,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[11113,175],"vec":0}
+{"name":"MOVEM.L D0-D3,-(A7) / MOVEM.L (A7)+,D0-D3","suite":2,"mode":"wt","units":16,"um":13,"bsetup":1,"K":1052,"cal":[19,5],"vec_cal":0,"ticks":[11709,103],"vec":0}
+{"name":"MOVEM.L A0-A1,-(A7) / MOVEM.L (A7)+,A0-A1","suite":2,"mode":"wt","units":16,"um":11,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[8822,228],"vec":0}
+{"name":"LEA (8,A0,D1.L),A1","suite":2,"mode":"wt","units":64,"um":4,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[12631,246],"vec":0}
+{"name":"ADD.L D0,(A0)+ (each a new long word)","suite":2,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1250,"cal":[16,5],"vec_cal":0,"ticks":[10113,161],"vec":0}
+{"name":"ADDQ.L #1,(A0)+","suite":2,"mode":"wt","units":64,"um":2,"bsetup":1,"K":1250,"cal":[16,5],"vec_cal":0,"ticks":[10151,161],"vec":0}
+{"name":"MOVE.L D0,4(A0) / MOVE.L 8(A0),D1 (same line, other bytes)","suite":2,"mode":"wt","units":64,"um":2,"bsetup":1,"K":800,"cal":[25,5],"vec_cal":0,"ticks":[8136,105],"vec":0}
+{"name":"MOVE.L D0,(A0)+ / MOVE.L (A1)+,D1 (other line)","suite":2,"mode":"wt","units":64,"um":2,"bsetup":1,"K":833,"cal":[24,5],"vec_cal":0,"ticks":[8494,135],"vec":0}
+{"name":"MOVE.L D0,4(A0) / MOVE.L 4(A0),D1 (the same bytes)","suite":2,"mode":"wt","units":64,"um":2,"bsetup":1,"K":645,"cal":[31,5],"vec_cal":0,"ticks":[9148,86],"vec":0}
+{"name":"MOVE.L D0,4(A0) / ADDQ.L #1,D2 / MOVE.L 4(A0),D1","suite":2,"mode":"wt","units":64,"um":3,"bsetup":1,"K":606,"cal":[33,5],"vec_cal":0,"ticks":[8600,81],"vec":0}
+{"name":"MOVE.L D0,4(A0) / ADDQ / ADDQ / MOVE.L 4(A0),D1","suite":2,"mode":"wt","units":64,"um":4,"bsetup":1,"K":571,"cal":[35,5],"vec_cal":0,"ticks":[8107,76],"vec":0}
+{"name":"(empty: marker overhead)","suite":3,"mode":"wt","units":1,"um":0,"bsetup":1,"K":4000,"cal":[5,5],"vec_cal":0,"ticks":[381,381],"vec":0}
+{"name":"1 word:  MOVE.L D0,D1","suite":3,"mode":"wt","units":64,"um":1,"bsetup":1,"K":2500,"cal":[8,5],"vec_cal":0,"ticks":[5255,240],"vec":0}
+{"name":"2 words: ADDI.W #1,D0, long-aligned","suite":3,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[3239,198],"vec":0}
+{"name":"2 words: ADDI.W #1,D0, word-aligned","suite":3,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[3054,184],"vec":0}
+{"name":"2 words: MOVE.W #1,D0","suite":3,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[3009,139],"vec":0}
+{"name":"2 words: LEA 4(A0),A1 (UM 2)","suite":3,"mode":"wt","units":64,"um":2,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[6322,149],"vec":0}
+{"name":"3 words: MOVE.L #imm,D0","suite":3,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1111,"cal":[18,5],"vec_cal":0,"ticks":[2347,109],"vec":0}
+{"name":"3 words: ADDI.L #imm,D0","suite":3,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1250,"cal":[16,5],"vec_cal":0,"ticks":[2638,122],"vec":0}
+{"name":"3 words: LEA (xxx).L,A1","suite":3,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1111,"cal":[18,5],"vec_cal":0,"ticks":[2347,109],"vec":0}
+{"name":"3 words: MOVE.L (xxx).L,D0","suite":3,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1176,"cal":[17,5],"vec_cal":0,"ticks":[2484,115],"vec":0}
+{"name":"3 words: MOVE.L D0,(xxx).L","suite":3,"mode":"wt","units":64,"um":1,"bsetup":1,"K":952,"cal":[21,5],"vec_cal":0,"ticks":[7681,94],"vec":0}
+{"name":"3 words: MOVE.L #imm,(A0)","suite":3,"mode":"wt","units":64,"um":1,"bsetup":1,"K":952,"cal":[21,5],"vec_cal":0,"ticks":[7710,124],"vec":0}
+{"name":"4 words: MOVE.L #imm,4(A0) (UM 2)","suite":3,"mode":"wt","units":64,"um":2,"bsetup":1,"K":800,"cal":[25,5],"vec_cal":0,"ticks":[6507,105],"vec":0}
+{"name":"5 words: MOVE.L #imm,(xxx).L (UM 2)","suite":3,"mode":"wt","units":64,"um":2,"bsetup":1,"K":689,"cal":[29,5],"vec_cal":0,"ticks":[5589,69],"vec":0}
+{"name":"5 words: MOVE.L (xxx).L,(xxx).L (UM 2)","suite":3,"mode":"wt","units":64,"um":2,"bsetup":1,"K":645,"cal":[31,4],"vec_cal":0,"ticks":[6506,65],"vec":0}
+{"name":"5 words: CMPI.L #imm,(xxx).L (UM 2)","suite":3,"mode":"wt","units":64,"um":2,"bsetup":1,"K":689,"cal":[29,5],"vec_cal":0,"ticks":[2851,70],"vec":0}
+{"name":"1 + 3 words: MOVE.L D0,D1 / MOVE.L #imm,D0","suite":3,"mode":"wt","units":64,"um":2,"bsetup":1,"K":769,"cal":[26,5],"vec_cal":0,"ticks":[3173,77],"vec":0}
+{"name":"1 + 2 words: MOVE.L D0,D1 / ADDI.W #1,D0","suite":3,"mode":"wt","units":64,"um":2,"bsetup":1,"K":1111,"cal":[18,5],"vec_cal":0,"ticks":[4574,110],"vec":0}
+{"name":"BRA.S","suite":3,"mode":"wt","units":64,"um":2,"bsetup":1,"K":952,"cal":[21,5],"vec_cal":0,"ticks":[3924,94],"vec":0}
+{"name":"BRA.L","suite":3,"mode":"wt","units":64,"um":2,"bsetup":1,"K":714,"cal":[28,4],"vec_cal":0,"ticks":[2954,72],"vec":0}
+{"name":"JMP (xxx).L","suite":3,"mode":"wt","units":64,"um":3,"bsetup":1,"K":689,"cal":[29,5],"vec_cal":0,"ticks":[4231,70],"vec":0}
+{"name":"JMP (d16,PC)","suite":3,"mode":"wt","units":64,"um":6,"bsetup":1,"K":833,"cal":[24,5],"vec_cal":0,"ticks":[10111,83],"vec":0}
+{"name":"BRA.S to a 3-word instruction (MOVE.L #imm,D0)","suite":3,"mode":"wt","units":64,"um":3,"bsetup":1,"K":588,"cal":[34,5],"vec_cal":0,"ticks":[3619,60],"vec":0}
+{"name":"BNE.S taken","suite":3,"mode":"wt","units":64,"um":2,"bsetup":1,"K":952,"cal":[21,5],"vec_cal":0,"ticks":[3955,94],"vec":0}
+{"name":"BNE.S not taken (in a row)","suite":3,"mode":"wt","units":64,"um":3,"bsetup":1,"K":1052,"cal":[19,5],"vec_cal":0,"ticks":[6472,104],"vec":0}
+{"name":"BNE.W not taken (in a row)","suite":3,"mode":"wt","units":64,"um":3,"bsetup":1,"K":869,"cal":[23,5],"vec_cal":0,"ticks":[5352,87],"vec":0}
+{"name":"loop: ROL/BCC/[MOVEQ]/DBRA x100, carry never (UM 8)","suite":3,"mode":"wt","units":100,"um":8,"bsetup":1,"K":666,"cal":[30,5],"vec_cal":0,"ticks":[16930,109],"vec":0}
+{"name":"loop: ROL/BCC/[MOVEQ]/DBRA x100, carry always (UM 10)","suite":3,"mode":"wt","units":100,"um":10,"bsetup":1,"K":540,"cal":[37,5],"vec_cal":0,"ticks":[17062,89],"vec":0}
+{"name":"loop: ROL/BCC/[MOVEQ]/DBRA x100, carry every other time (UM 9)","suite":3,"mode":"wt","units":100,"um":9,"bsetup":1,"K":500,"cal":[40,5],"vec_cal":0,"ticks":[17412,83],"vec":0}
+{"name":"loop: ROL/BCC/[MOVEQ]/DBRA x100, carry 2 of 3 (UM 9.33)","suite":3,"mode":"wt","units":100,"um":9,"bsetup":1,"K":512,"cal":[39,5],"vec_cal":0,"ticks":[17668,85],"vec":0}
+{"name":"loop: ROL/BCC/[MOVEQ]/DBRA x100, carry 3 of 4 (UM 9.5)","suite":3,"mode":"wt","units":100,"um":9,"bsetup":1,"K":540,"cal":[37,5],"vec_cal":0,"ticks":[17535,89],"vec":0}
+{"name":"loop: ROL/BCC/[MOVEQ]/DBRA x100, carry 1 of 4 (UM 8.5)","suite":3,"mode":"wt","units":100,"um":8,"bsetup":1,"K":571,"cal":[35,5],"vec_cal":0,"ticks":[17164,94],"vec":0}
+{"name":"MOVEQ #0,D0 / DBRA D0,itself (loops 0 times, then falls out)","suite":3,"mode":"wt","units":64,"um":5,"bsetup":1,"K":645,"cal":[31,5],"vec_cal":0,"ticks":[11676,66],"vec":0}
+{"name":"MOVEQ #1,D0 / DBRA D0,itself (loops 1 times, then falls out)","suite":3,"mode":"wt","units":64,"um":8,"bsetup":1,"K":465,"cal":[43,5],"vec_cal":0,"ticks":[10567,48],"vec":0}
+{"name":"MOVEQ #2,D0 / DBRA D0,itself (loops 2 times, then falls out)","suite":3,"mode":"wt","units":64,"um":11,"bsetup":1,"K":400,"cal":[50,5],"vec_cal":0,"ticks":[11474,42],"vec":0}
+{"name":"MOVEQ #3,D0 / DBRA D0,itself (loops 3 times, then falls out)","suite":3,"mode":"wt","units":64,"um":14,"bsetup":1,"K":344,"cal":[58,5],"vec_cal":0,"ticks":[11943,37],"vec":0}
+{"name":"MOVEQ #7,D0 / DBRA D0,itself (loops 7 times, then falls out)","suite":3,"mode":"wt","units":64,"um":26,"bsetup":1,"K":222,"cal":[90,5],"vec_cal":0,"ticks":[13058,26],"vec":0}
+{"name":"loop of 2: MOVEQ #1,D0 / SUBQ.L #1,D0 + BGE.S (2 turns)","suite":3,"mode":"wt","units":64,"um":8,"bsetup":1,"K":465,"cal":[43,5],"vec_cal":0,"ticks":[12005,49],"vec":0}
+{"name":"BSR.W / RTS","suite":3,"mode":"wt","units":32,"um":7,"bsetup":1,"K":1333,"cal":[15,5],"vec_cal":0,"ticks":[10825,130],"vec":0}
+{"name":"JSR (xxx).L / RTS","suite":3,"mode":"wt","units":32,"um":8,"bsetup":1,"K":1111,"cal":[18,5],"vec_cal":0,"ticks":[10139,109],"vec":0}
+{"name":"JSR 0(A2) / RTS","suite":3,"mode":"wt","units":32,"um":9,"bsetup":1,"K":1052,"cal":[19,5],"vec_cal":0,"ticks":[10656,103],"vec":0}
+{"name":"BSR.W / BSR.S / RTS / RTS (two deep)","suite":3,"mode":"wt","units":32,"um":14,"bsetup":1,"K":800,"cal":[25,5],"vec_cal":0,"ticks":[13719,80],"vec":0}
+{"name":"PEA 4(PC) / RTS (a return no call made)","suite":3,"mode":"wt","units":32,"um":9,"bsetup":1,"K":769,"cal":[26,5],"vec_cal":0,"ticks":[12612,77],"vec":0}
+{"name":"LEA 4(PC),A0 / JMP (A0)","suite":3,"mode":"wt","units":32,"um":5,"bsetup":1,"K":1111,"cal":[18,5],"vec_cal":0,"ticks":[9270,109],"vec":0}
+{"name":"loop: MOVE.L #imm,D1 / DBRA (x100)","suite":3,"mode":"wt","units":100,"um":4,"bsetup":1,"K":1111,"cal":[18,5],"vec_cal":0,"ticks":[14173,144],"vec":0}
+{"name":"(empty: marker overhead)","suite":4,"mode":"wt","units":1,"um":0,"bsetup":1,"K":3333,"cal":[6,5],"vec_cal":0,"ticks":[526,318],"vec":0}
+{"name":"calls 4 deep, leaf RTS","suite":4,"mode":"wt","units":16,"um":28,"bsetup":1,"K":800,"cal":[25,5],"vec_cal":0,"ticks":[14118,80],"vec":0}
+{"name":"calls 4 deep, leaf TRAP #0 / RTS (UM 28 + 29)","suite":4,"mode":"wt","units":16,"um":57,"bsetup":1,"K":377,"cal":[53,5],"vec_cal":0,"ticks":[16476,40],"vec":0}
+{"name":"calls 4 deep, leaf TRAP #0 / 16 x MOVEQ / RTS (UM 28 + 29 + 16)","suite":4,"mode":"wt","units":16,"um":73,"bsetup":1,"K":338,"cal":[59,5],"vec_cal":0,"ticks":[17661,36],"vec":0}
+{"name":"calls 4 deep, leaf MOVEA.L (A7)+,A0 / JMP (A0)","suite":4,"mode":"wt","units":16,"um":27,"bsetup":1,"K":740,"cal":[27,5],"vec_cal":0,"ticks":[14917,74],"vec":0}
+{"name":"call 1 deep, leaf TRAP #0 / RTS (UM 7 + 29)","suite":4,"mode":"wt","units":16,"um":36,"bsetup":1,"K":512,"cal":[39,5],"vec_cal":0,"ticks":[16611,53],"vec":0}
+{"name":"call 1 deep, leaf MOVEA.L (A7)+,A0 / JMP (A0)","suite":4,"mode":"wt","units":16,"um":6,"bsetup":1,"K":1333,"cal":[15,5],"vec_cal":0,"ticks":[10783,130],"vec":0}
+{"name":"Function call: 3 stack moves/JSR d16(PC)/LINK/MOVE.B/UNLK/RTS","suite":4,"mode":"wt","units":16,"um":21,"bsetup":1,"K":606,"cal":[33,5],"vec_cal":0,"ticks":[13284,62],"vec":0}
+{"name":"JSR d16(PC) / LINK A6,#0 / UNLK / RTS (UM 6+3+2+5)","suite":4,"mode":"wt","units":16,"um":16,"bsetup":1,"K":1250,"cal":[16,5],"vec_cal":0,"ticks":[13909,122],"vec":0}
+{"name":"JSR d16(PC) / RTS (UM 6+5)","suite":4,"mode":"wt","units":16,"um":11,"bsetup":1,"K":1666,"cal":[12,5],"vec_cal":0,"ticks":[10185,161],"vec":0}
+{"name":"LINK A6,#0 / UNLK A6","suite":4,"mode":"wt","units":16,"um":5,"bsetup":1,"K":2000,"cal":[10,5],"vec_cal":0,"ticks":[8216,193],"vec":0}
+{"name":"loop: SUBQ.L #1,D0 / BNE.W (x100), loop at +0 in the half-line","suite":4,"mode":"wt","units":100,"um":3,"bsetup":1,"K":833,"cal":[24,5],"vec_cal":0,"ticks":[8097,109],"vec":0}
+{"name":"loop: SUBQ.L #1,D0 / BNE.W (x100), loop at +2 in the half-line","suite":4,"mode":"wt","units":100,"um":3,"bsetup":1,"K":1333,"cal":[15,5],"vec_cal":0,"ticks":[13004,172],"vec":0}
+{"name":"loop: SUBQ.L #1,D0 / BNE.W (x100), loop at +4 in the half-line","suite":4,"mode":"wt","units":100,"um":3,"bsetup":1,"K":1333,"cal":[15,5],"vec_cal":0,"ticks":[12995,172],"vec":0}
+{"name":"loop: SUBQ.L #1,D0 / BNE.W (x100), loop at +6 in the half-line","suite":4,"mode":"wt","units":100,"um":3,"bsetup":1,"K":1333,"cal":[15,5],"vec_cal":0,"ticks":[12995,172],"vec":0}
+{"name":"miss, clean victim: MOVE.L (A1),D0 / LEA 16(A1),A1 / DBRA","suite":4,"mode":"wt","units":64,"um":6,"bsetup":1,"K":131,"cal":[152,121],"vec_cal":0,"ticks":[18441,15059],"vec":0}
+{"name":"miss, clean victim: MOVE.L D0,(A1) / LEA / DBRA","suite":4,"mode":"wt","units":64,"um":6,"bsetup":1,"K":143,"cal":[139,120],"vec_cal":0,"ticks":[18748,16448],"vec":0}
+{"name":"miss, clean victim: ADDQ.L #1,(A1) / LEA / DBRA","suite":4,"mode":"wt","units":64,"um":6,"bsetup":1,"K":127,"cal":[157,116],"vec_cal":0,"ticks":[19714,14602],"vec":0}
+{"name":"miss, dirty victim: MOVE.L (A1),D0 / LEA 16(A1),A1 / DBRA","suite":4,"mode":"wt","units":64,"um":6,"bsetup":1,"K":181,"cal":[110,83],"vec_cal":0,"ticks":[18653,13940],"vec":0}
+{"name":"miss, dirty victim: MOVE.L D0,(A1) / LEA / DBRA","suite":4,"mode":"wt","units":64,"um":6,"bsetup":1,"K":198,"cal":[101,83],"vec_cal":0,"ticks":[18479,15262],"vec":0}
+{"name":"miss, dirty victim: ADDQ.L #1,(A1) / LEA / DBRA","suite":4,"mode":"wt","units":64,"um":6,"bsetup":1,"K":160,"cal":[125,82],"vec_cal":0,"ticks":[18806,12328],"vec":0}
+{"name":"miss, then use + 6 x ADDQ: MOVE.L (A1),D0 / ADD.L D0,D2 / ... / LEA / DBRA","suite":4,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":16,"cal":[157,116],"vec_cal":0,"ticks":[2498,1832],"vec":0}
+{"name":"miss, then the next long word: MOVE.L (A1),D0 / MOVE.L 4(A1),D2 / LEA / DBRA","suite":4,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":16,"cal":[157,121],"vec_cal":0,"ticks":[2395,1849],"vec":0}
+{"name":"ADDQ.L #1,(A0) / MOVE.L 4(A0),D0 (same line, other bytes)","suite":4,"mode":"wt","units":64,"um":2,"bsetup":1,"K":800,"cal":[25,5],"vec_cal":0,"ticks":[9713,105],"vec":0}
+{"name":"MOVE.L D1,(A0) / MOVE.L 4(A0),D0 (same line, other bytes)","suite":4,"mode":"wt","units":64,"um":2,"bsetup":1,"K":909,"cal":[22,5],"vec_cal":0,"ticks":[9238,119],"vec":0}
+{"name":"MOVE.L 8(A6),-(A7) / PEA 12(A6) / ADDQ.L #8,A7","suite":4,"mode":"wt","units":64,"um":5,"bsetup":1,"K":526,"cal":[38,5],"vec_cal":0,"ticks":[11685,71],"vec":0}
+{"name":"MOVE.L D0,-(A7) / PEA 12(A6) / ADDQ.L #8,A7","suite":4,"mode":"wt","units":64,"um":4,"bsetup":1,"K":571,"cal":[35,5],"vec_cal":0,"ticks":[11535,76],"vec":0}
+{"name":"MOVEA.L (A0),A1 / MOVE.L (A1),D0 / MOVE.L 4(A1),D1","suite":4,"mode":"wt","units":64,"um":3,"bsetup":1,"K":869,"cal":[23,5],"vec_cal":0,"ticks":[10737,168],"vec":0}
+{"name":"MOVEA.L (A0),A1 / MOVE.L (A1),D0 / MOVEQ / MOVE.L 4(A1),D1","suite":4,"mode":"wt","units":64,"um":4,"bsetup":1,"K":769,"cal":[26,5],"vec_cal":0,"ticks":[9507,149],"vec":0}
+{"name":"(empty: marker overhead)","suite":5,"mode":"wt","units":1,"um":0,"bsetup":1,"K":4000,"cal":[5,5],"vec_cal":0,"ticks":[381,381],"vec":0}
+{"name":"RTE restores the CCR: MOVEQ/TRAP/Bcc, handler flips Z","suite":5,"mode":"wt","units":16,"um":-1,"bsetup":1,"K":16,"cal":[36,5],"vec_cal":0,"ticks":[448,6],"vec":0}
+{"name":"RTE to user mode, then MOVE.L D7,-(A7) to the USP (TRAP #3/#4)","suite":5,"mode":"wt","units":8,"um":-1,"bsetup":1,"K":16,"cal":[40,5],"vec_cal":0,"ticks":[524,7],"vec":0}
+{"name":"sort line partition, cache emptied first","suite":5,"mode":"wt","units":1,"um":-1,"bsetup":0,"K":12,"cal":[1600,5],"vec_cal":0,"ticks":[19065,6],"vec":0}
+{"name":"sort line partition, after the copy (warm, dirty)","suite":5,"mode":"wt","units":1,"um":-1,"bsetup":0,"K":9,"cal":[2086,6],"vec_cal":0,"ticks":[18680,5],"vec":0}
+{"name":"sort line partition, result checked","suite":5,"mode":"wt","units":1,"um":-1,"bsetup":0,"K":16,"cal":[544,5],"vec_cal":0,"ticks":[8337,6],"vec":0}
+{"name":"line filling: miss, MOVE.L D1,4(A1), MOVE.L 4(A1),D2, checked","suite":5,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":16,"cal":[81,18],"vec_cal":0,"ticks":[1169,210],"vec":0}
+{"name":"line filling: miss, MOVE.L D1,8(A1), MOVE.L 8(A1),D2, checked","suite":5,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":16,"cal":[81,19],"vec_cal":0,"ticks":[1167,210],"vec":0}
+{"name":"line filling: miss, MOVE.L D1,12(A1), MOVE.L 12(A1),D2, checked","suite":5,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":16,"cal":[80,18],"vec_cal":0,"ticks":[1168,210],"vec":0}
+{"name":"(empty: marker overhead)","suite":6,"mode":"wt","units":1,"um":0,"bsetup":1,"K":4000,"cal":[5,5],"vec_cal":0,"ticks":[381,380],"vec":0}
+{"name":"RAM read, cached: MOVE.L (A0),D0","suite":6,"mode":"wt","units":64,"um":1,"bsetup":1,"K":1666,"cal":[12,5],"vec_cal":0,"ticks":[3555,213],"vec":0}
+{"name":"VRAM read: MOVE.L (A0)+,D0","suite":6,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":869,"cal":[23,5],"vec_cal":0,"ticks":[11974,113],"vec":0}
+{"name":"VRAM read: MOVE.W (A0)+,D0","suite":6,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":1000,"cal":[20,5],"vec_cal":0,"ticks":[13049,130],"vec":0}
+{"name":"VRAM read: MOVE.B (A0)+,D0","suite":6,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":1000,"cal":[20,5],"vec_cal":0,"ticks":[12258,130],"vec":0}
+{"name":"VRAM write: MOVE.L D0,(A0)+","suite":6,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":1250,"cal":[16,5],"vec_cal":0,"ticks":[10228,161],"vec":0}
+{"name":"VRAM write: MOVE.W D0,(A0)+","suite":6,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":1333,"cal":[15,5],"vec_cal":0,"ticks":[10906,171],"vec":0}
+{"name":"VRAM write: MOVE.B D0,(A0)+","suite":6,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":1250,"cal":[16,5],"vec_cal":0,"ticks":[10228,161],"vec":0}
+{"name":"VRAM to VRAM: MOVE.L (A0)+,(A1)+","suite":6,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":606,"cal":[33,5],"vec_cal":0,"ticks":[14910,175],"vec":0}
+{"name":"RAM to VRAM: MOVE.L (A1)+,(A0)+","suite":6,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":800,"cal":[25,5],"vec_cal":0,"ticks":[8130,130],"vec":0}
+{"name":"MOVE16 RAM to RAM: (A0)+,(A1)+","suite":6,"mode":"wt","units":16,"um":-1,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[10896,245],"vec":0}
+{"name":"MOVE16 RAM to VRAM: (A1)+,(A0)+","suite":6,"mode":"wt","units":16,"um":-1,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[10117,228],"vec":0}
+{"name":"ROM read: MOVE.L (A0)+,D0","suite":6,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":1111,"cal":[18,5],"vec_cal":0,"ticks":[2481,144],"vec":0}
+{"name":"ROM read, same long: MOVE.L (A0),D0","suite":6,"mode":"wt","units":64,"um":-1,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[4050,232],"vec":0}
+{"name":"VIA1 read: MOVE.B (A0),D0","suite":6,"mode":"wt","units":16,"um":-1,"bsetup":1,"K":909,"cal":[22,5],"vec_cal":0,"ticks":[14549,232],"vec":0}
+{"name":"(empty: marker overhead)","suite":1,"mode":"cb","units":1,"um":0,"bsetup":1,"K":4000,"cal":[5,5],"vec_cal":0,"ticks":[380,380],"vec":0}
+{"name":"MOVE.L D0,D1","suite":1,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2500,"cal":[8,4],"vec_cal":0,"ticks":[5255,239],"vec":0}
+{"name":"ADD.L D0,D1","suite":1,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2500,"cal":[8,4],"vec_cal":0,"ticks":[5255,239],"vec":0}
+{"name":"ADDQ.L #1,D0","suite":1,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2500,"cal":[8,5],"vec_cal":0,"ticks":[5254,239],"vec":0}
+{"name":"MOVE.L (A0),D0","suite":1,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2222,"cal":[9,4],"vec_cal":0,"ticks":[4740,283],"vec":0}
+{"name":"MOVE.L D0,(A0)","suite":1,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[4742,283],"vec":0}
+{"name":"MOVE.L (A0)+,D0","suite":1,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1250,"cal":[16,5],"vec_cal":0,"ticks":[2676,161],"vec":0}
+{"name":"MOVE.L 4(A0),D0","suite":1,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[3287,197],"vec":0}
+{"name":"MOVE.L D0,4(A0)","suite":1,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[3287,197],"vec":0}
+{"name":"MOVE.L (A0),(A1)","suite":1,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[7582,289],"vec":0}
+{"name":"ADD.L 4(A0),D0","suite":1,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1538,"cal":[13,4],"vec_cal":0,"ticks":[3288,197],"vec":0}
+{"name":"ADD.L D0,(A0)","suite":1,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2000,"cal":[10,5],"vec_cal":0,"ticks":[12162,256],"vec":0}
+{"name":"ADDQ.L #1,(A0)","suite":1,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[11056,232],"vec":0}
+{"name":"CLR.L (A0)","suite":1,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[4741,283],"vec":0}
+{"name":"TST.L (A0)","suite":1,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2500,"cal":[8,5],"vec_cal":0,"ticks":[5333,318],"vec":0}
+{"name":"LEA 4(A0),A1","suite":1,"mode":"cb","units":64,"um":2,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[5915,184],"vec":0}
+{"name":"MOVE.L (A0,D1.L*4),D0","suite":1,"mode":"cb","units":64,"um":3,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[9597,246],"vec":0}
+{"name":"MOVE.L D0,-(A7) / MOVE.L (A7)+,D0","suite":1,"mode":"cb","units":64,"um":2,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[12486,149],"vec":0}
+{"name":"MOVEA.L (A0),A0 (pointer chase)","suite":1,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[11227,289],"vec":0}
+{"name":"SWAP D0","suite":1,"mode":"cb","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[9125,213],"vec":0}
+{"name":"EXT.L D0","suite":1,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2500,"cal":[8,5],"vec_cal":0,"ticks":[5254,240],"vec":0}
+{"name":"LSL.L #2,D0","suite":1,"mode":"cb","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[9126,213],"vec":0}
+{"name":"ASL.L #2,D0","suite":1,"mode":"cb","units":64,"um":3,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[11113,175],"vec":0}
+{"name":"LSR.L D1,D0","suite":1,"mode":"cb","units":64,"um":3,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[11170,233],"vec":0}
+{"name":"MULU.W D1,D0","suite":1,"mode":"cb","units":16,"um":14,"bsetup":1,"K":1666,"cal":[12,5],"vec_cal":0,"ticks":[11959,265],"vec":0}
+{"name":"MULS.L D1,D0","suite":1,"mode":"cb","units":16,"um":20,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[14547,228],"vec":0}
+{"name":"MOVE.L D2,D0 / DIVU.W D1,D0","suite":1,"mode":"cb","units":16,"um":28,"bsetup":1,"K":1052,"cal":[19,5],"vec_cal":0,"ticks":[14937,169],"vec":0}
+{"name":"MOVE.L D2,D0 / DIVU.L D1,D0","suite":1,"mode":"cb","units":16,"um":45,"bsetup":1,"K":740,"cal":[27,5],"vec_cal":0,"ticks":[16815,120],"vec":0}
+{"name":"BNE.W not taken / MOVEQ","suite":1,"mode":"cb","units":64,"um":4,"bsetup":1,"K":869,"cal":[23,5],"vec_cal":0,"ticks":[7094,86],"vec":0}
+{"name":"BNE.W taken (forward)","suite":1,"mode":"cb","units":64,"um":2,"bsetup":1,"K":769,"cal":[26,5],"vec_cal":0,"ticks":[3538,77],"vec":0}
+{"name":"BRA.W (forward)","suite":1,"mode":"cb","units":64,"um":2,"bsetup":1,"K":833,"cal":[24,5],"vec_cal":0,"ticks":[3827,83],"vec":0}
+{"name":"loop: SUBQ.L #1,D0 / BNE.S (x100)","suite":1,"mode":"cb","units":100,"um":3,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[13786,184],"vec":0}
+{"name":"loop: DBRA D0 (x100)","suite":1,"mode":"cb","units":100,"um":3,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[13831,184],"vec":0}
+{"name":"loop: MOVE.L (A0)+,(A1)+ / DBRA (x100)","suite":1,"mode":"cb","units":100,"um":5,"bsetup":1,"K":571,"cal":[35,5],"vec_cal":0,"ticks":[9164,112],"vec":0}
+{"name":"loop: alternating BEQ (ADDQ/MOVE/AND/BEQ/[MOVEQ]/DBRA x100)","suite":1,"mode":"cb","units":100,"um":9,"bsetup":1,"K":384,"cal":[52,5],"vec_cal":0,"ticks":[18173,77],"vec":0}
+{"name":"BSR.W / RTS","suite":1,"mode":"cb","units":32,"um":7,"bsetup":1,"K":1333,"cal":[15,5],"vec_cal":0,"ticks":[9488,130],"vec":0}
+{"name":"JSR (A2) / RTS","suite":1,"mode":"cb","units":32,"um":8,"bsetup":1,"K":1250,"cal":[16,5],"vec_cal":0,"ticks":[12618,122],"vec":0}
+{"name":"LINK A6,#-8 / UNLK A6","suite":1,"mode":"cb","units":32,"um":5,"bsetup":1,"K":1666,"cal":[12,5],"vec_cal":0,"ticks":[11751,161],"vec":0}
+{"name":"MOVEM.L D0-D7/A0-A5,-(A7) / MOVEM.L (A7)+,same","suite":1,"mode":"cb","units":16,"um":33,"bsetup":1,"K":909,"cal":[22,5],"vec_cal":0,"ticks":[15131,90],"vec":0}
+{"name":"A-line trap / ADDQ.L #2,2(A7) / RTE","suite":1,"mode":"cb","units":16,"um":31,"bsetup":1,"K":740,"cal":[27,5],"vec_cal":0,"ticks":[15263,74],"vec":0}
+{"name":"TRAP #0 / RTE","suite":1,"mode":"cb","units":16,"um":29,"bsetup":1,"K":769,"cal":[26,5],"vec_cal":0,"ticks":[15089,77],"vec":0}
+{"name":"NOP","suite":1,"mode":"cb","units":16,"um":8,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[11114,175],"vec":0}
+{"name":"D-cache read miss: MOVE.L (A3),D0 / LEA 16(A3),A3","suite":1,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":16,"cal":[45,5],"vec_cal":0,"ticks":[410,6],"vec":0}
+{"name":"D-cache write miss: MOVE.L D0,(A4) / LEA 16(A4),A4","suite":1,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":16,"cal":[40,5],"vec_cal":0,"ticks":[671,6],"vec":0}
+{"name":"MOVE.L (A0),(A1), other set","suite":1,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2000,"cal":[10,5],"vec_cal":0,"ticks":[8341,318],"vec":0}
+{"name":"MOVE.L D0,(A1) / MOVE.L (A0),D1, other set","suite":1,"mode":"cb","units":64,"um":2,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[6419,246],"vec":0}
+{"name":"MOVE.L D0,(A1) / ADD.L D2,D3 / MOVE.L (A0),D1, other set","suite":1,"mode":"cb","units":64,"um":3,"bsetup":1,"K":1176,"cal":[17,5],"vec_cal":0,"ticks":[7271,189],"vec":0}
+{"name":"misaligned MOVE.L (A0),D0, line+6 (two half-lines)","suite":1,"mode":"cb","units":64,"um":2,"bsetup":1,"K":2500,"cal":[8,5],"vec_cal":0,"ticks":[5333,318],"vec":0}
+{"name":"misaligned MOVE.L (A0),D0, line+14 (two lines)","suite":1,"mode":"cb","units":64,"um":2,"bsetup":1,"K":2000,"cal":[10,5],"vec_cal":0,"ticks":[8216,255],"vec":0}
+{"name":"misaligned MOVE.L D0,(A0), line+2 (one line)","suite":1,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2500,"cal":[8,5],"vec_cal":0,"ticks":[5333,318],"vec":0}
+{"name":"misaligned MOVE.L D0,(A0), line+14 (two lines)","suite":1,"mode":"cb","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[9125,283],"vec":0}
+{"name":"cold: MOVE.L (A0),D0 across two lines / LEA 16(A0),A0","suite":1,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":16,"cal":[79,5],"vec_cal":0,"ticks":[189,6],"vec":0}
+{"name":"cold: MOVE.L D0,(A0) across two lines / LEA 16(A0),A0","suite":1,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":16,"cal":[70,5],"vec_cal":0,"ticks":[165,6],"vec":0}
+{"name":"loop: MOVE.L (A0)+,(A1)+ / DBRA (x100), other set","suite":1,"mode":"cb","units":100,"um":5,"bsetup":1,"K":500,"cal":[40,5],"vec_cal":0,"ticks":[8016,99],"vec":0}
+{"name":"loop: same, source +1 (UM 5.5)","suite":1,"mode":"cb","units":100,"um":6,"bsetup":1,"K":740,"cal":[27,5],"vec_cal":0,"ticks":[11859,144],"vec":0}
+{"name":"loop: same, destination +1 (UM 5.25)","suite":1,"mode":"cb","units":100,"um":5,"bsetup":1,"K":869,"cal":[23,6],"vec_cal":0,"ticks":[13920,168],"vec":0}
+{"name":"loop: same, both +1 (UM 5.75)","suite":1,"mode":"cb","units":100,"um":6,"bsetup":1,"K":833,"cal":[24,5],"vec_cal":0,"ticks":[13374,161],"vec":0}
+{"name":"loop: MOVE.B (A0)+,(A1)+ / DBRA (x100)","suite":1,"mode":"cb","units":100,"um":5,"bsetup":1,"K":952,"cal":[21,5],"vec_cal":0,"ticks":[15218,184],"vec":0}
+{"name":"MOVE.L D0,(A0) / MOVE.L (A0),D1 (same long word)","suite":1,"mode":"cb","units":64,"um":2,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[12535,197],"vec":0}
+{"name":"MOVE.L (A0),D0 / ADDQ.L #1,D0 / MOVE.L D0,(A0)","suite":1,"mode":"cb","units":64,"um":3,"bsetup":1,"K":1250,"cal":[16,5],"vec_cal":0,"ticks":[12619,161],"vec":0}
+{"name":"MOVE.L (A0)+,D0 / MOVE.L D0,(A1)+, other set","suite":1,"mode":"cb","units":64,"um":2,"bsetup":1,"K":1176,"cal":[17,5],"vec_cal":0,"ticks":[4910,189],"vec":0}
+{"name":"loop: LFSR-driven BCC (LSR/BCC/[EOR]/DBRA x100)","suite":1,"mode":"cb","units":100,"um":8,"bsetup":1,"K":500,"cal":[40,5],"vec_cal":0,"ticks":[16549,98],"vec":0}
+{"name":"LEA 4(PC),A0 / JMP (A0)","suite":1,"mode":"cb","units":32,"um":5,"bsetup":1,"K":1111,"cal":[18,5],"vec_cal":0,"ticks":[9269,109],"vec":0}
+{"name":"(empty: marker overhead)","suite":2,"mode":"cb","units":1,"um":0,"bsetup":1,"K":4000,"cal":[5,5],"vec_cal":0,"ticks":[380,381],"vec":0}
+{"name":"ADDA.L D0,A1","suite":2,"mode":"cb","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,4],"vec_cal":0,"ticks":[9125,214],"vec":0}
+{"name":"SUBA.L D0,A1","suite":2,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[4671,213],"vec":0}
+{"name":"ADDA.L (A0),A1","suite":2,"mode":"cb","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[9196,284],"vec":0}
+{"name":"MOVEA.L (A0),A1","suite":2,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[4740,283],"vec":0}
+{"name":"MOVEA.W (A0),A1","suite":2,"mode":"cb","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,4],"vec_cal":0,"ticks":[9195,283],"vec":0}
+{"name":"MOVE.L (A0)+,(A1)+","suite":2,"mode":"cb","units":64,"um":2,"bsetup":1,"K":769,"cal":[26,8],"vec_cal":0,"ticks":[3220,125],"vec":0}
+{"name":"MOVE.L 4(A0),8(A1)","suite":2,"mode":"cb","units":64,"um":2,"bsetup":1,"K":1250,"cal":[16,5],"vec_cal":0,"ticks":[5222,201],"vec":0}
+{"name":"MOVE.L (A0),(A1), other set","suite":2,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2000,"cal":[10,5],"vec_cal":0,"ticks":[8340,318],"vec":0}
+{"name":"MOVE.L D0,(8,A0,D1.L)","suite":2,"mode":"cb","units":64,"um":3,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[8910,228],"vec":0}
+{"name":"ADD.L (8,A0,D1.L),D0","suite":2,"mode":"cb","units":64,"um":3,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[9597,246],"vec":0}
+{"name":"ADDQ.L #1,4(A0)","suite":2,"mode":"cb","units":64,"um":2,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[9404,198],"vec":0}
+{"name":"ADDI.L #1,D0","suite":2,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1176,"cal":[17,5],"vec_cal":0,"ticks":[2483,116],"vec":0}
+{"name":"CMPI.L #1,4(A0)","suite":2,"mode":"cb","units":64,"um":2,"bsetup":1,"K":952,"cal":[21,5],"vec_cal":0,"ticks":[3955,124],"vec":0}
+{"name":"CMPA.L D0,A1","suite":2,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2500,"cal":[8,5],"vec_cal":0,"ticks":[5254,240],"vec":0}
+{"name":"ROL.L #2,D0","suite":2,"mode":"cb","units":64,"um":3,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[11113,176],"vec":0}
+{"name":"ROR.L D1,D0","suite":2,"mode":"cb","units":64,"um":4,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[12535,197],"vec":0}
+{"name":"ROXL.L #1,D0","suite":2,"mode":"cb","units":64,"um":5,"bsetup":1,"K":1333,"cal":[15,5],"vec_cal":0,"ticks":[13496,130],"vec":0}
+{"name":"BTST #3,D0","suite":2,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1666,"cal":[12,5],"vec_cal":0,"ticks":[3508,161],"vec":0}
+{"name":"BTST D1,D0","suite":2,"mode":"cb","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[9125,214],"vec":0}
+{"name":"BSET #3,D0","suite":2,"mode":"cb","units":64,"um":3,"bsetup":1,"K":1250,"cal":[16,5],"vec_cal":0,"ticks":[7644,122],"vec":0}
+{"name":"BCLR D1,D0","suite":2,"mode":"cb","units":64,"um":4,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[12486,150],"vec":0}
+{"name":"BCHG #3,(A0)","suite":2,"mode":"cb","units":64,"um":3,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[9452,197],"vec":0}
+{"name":"SEQ D0","suite":2,"mode":"cb","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[9125,214],"vec":0}
+{"name":"EXG D0,D1","suite":2,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[11113,176],"vec":0}
+{"name":"EXG A0,A1","suite":2,"mode":"cb","units":64,"um":2,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[11113,175],"vec":0}
+{"name":"EXT.W D0","suite":2,"mode":"cb","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[9126,213],"vec":0}
+{"name":"NEG.L D0","suite":2,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2500,"cal":[8,5],"vec_cal":0,"ticks":[5254,239],"vec":0}
+{"name":"ADDX.L D0,D1","suite":2,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2222,"cal":[9,4],"vec_cal":0,"ticks":[4671,214],"vec":0}
+{"name":"PEA (A0) / ADDQ.L #4,A7","suite":2,"mode":"cb","units":64,"um":3,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[9452,197],"vec":0}
+{"name":"MOVE D0,CCR","suite":2,"mode":"cb","units":64,"um":2,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[9125,213],"vec":0}
+{"name":"BFEXTU D0{4:8},D1","suite":2,"mode":"cb","units":64,"um":4,"bsetup":1,"K":1333,"cal":[15,5],"vec_cal":0,"ticks":[10823,130],"vec":0}
+{"name":"BFTST D0{4:8}","suite":2,"mode":"cb","units":64,"um":3,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[11594,142],"vec":0}
+{"name":"CMPM.L (A0)+,(A1)+","suite":2,"mode":"cb","units":64,"um":3,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[8827,228],"vec":0}
+{"name":"ABCD D0,D1","suite":2,"mode":"cb","units":64,"um":3,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[11113,175],"vec":0}
+{"name":"MOVEM.L D0-D3,-(A7) / MOVEM.L (A7)+,D0-D3","suite":2,"mode":"cb","units":16,"um":13,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[12024,175],"vec":0}
+{"name":"MOVEM.L A0-A1,-(A7) / MOVEM.L (A7)+,A0-A1","suite":2,"mode":"cb","units":16,"um":11,"bsetup":1,"K":1818,"cal":[11,5],"vec_cal":0,"ticks":[10315,289],"vec":0}
+{"name":"LEA (8,A0,D1.L),A1","suite":2,"mode":"cb","units":64,"um":4,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[12631,245],"vec":0}
+{"name":"ADD.L D0,(A0)+ (each a new long word)","suite":2,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[4740,283],"vec":0}
+{"name":"ADDQ.L #1,(A0)+","suite":2,"mode":"cb","units":64,"um":2,"bsetup":1,"K":2000,"cal":[10,5],"vec_cal":0,"ticks":[8277,255],"vec":0}
+{"name":"MOVE.L D0,4(A0) / MOVE.L 8(A0),D1 (same line, other bytes)","suite":2,"mode":"cb","units":64,"um":2,"bsetup":1,"K":909,"cal":[22,5],"vec_cal":0,"ticks":[3776,118],"vec":0}
+{"name":"MOVE.L D0,(A0)+ / MOVE.L (A1)+,D1 (other line)","suite":2,"mode":"cb","units":64,"um":2,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[5961,228],"vec":0}
+{"name":"MOVE.L D0,4(A0) / MOVE.L 4(A0),D1 (the same bytes)","suite":2,"mode":"cb","units":64,"um":2,"bsetup":1,"K":869,"cal":[23,5],"vec_cal":0,"ticks":[7092,113],"vec":0}
+{"name":"MOVE.L D0,4(A0) / ADDQ.L #1,D2 / MOVE.L 4(A0),D1","suite":2,"mode":"cb","units":64,"um":3,"bsetup":1,"K":740,"cal":[27,5],"vec_cal":0,"ticks":[6046,97],"vec":0}
+{"name":"MOVE.L D0,4(A0) / ADDQ / ADDQ / MOVE.L 4(A0),D1","suite":2,"mode":"cb","units":64,"um":4,"bsetup":1,"K":645,"cal":[31,5],"vec_cal":0,"ticks":[5275,85],"vec":0}
+{"name":"(empty: marker overhead)","suite":3,"mode":"cb","units":1,"um":0,"bsetup":1,"K":5000,"cal":[4,5],"vec_cal":0,"ticks":[475,475],"vec":0}
+{"name":"1 word:  MOVE.L D0,D1","suite":3,"mode":"cb","units":64,"um":1,"bsetup":1,"K":2500,"cal":[8,5],"vec_cal":0,"ticks":[5254,240],"vec":0}
+{"name":"2 words: ADDI.W #1,D0, long-aligned","suite":3,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[3239,197],"vec":0}
+{"name":"2 words: ADDI.W #1,D0, word-aligned","suite":3,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[3054,184],"vec":0}
+{"name":"2 words: MOVE.W #1,D0","suite":3,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[3008,139],"vec":0}
+{"name":"2 words: LEA 4(A0),A1 (UM 2)","suite":3,"mode":"cb","units":64,"um":2,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[6321,149],"vec":0}
+{"name":"3 words: MOVE.L #imm,D0","suite":3,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1111,"cal":[18,4],"vec_cal":0,"ticks":[2348,109],"vec":0}
+{"name":"3 words: ADDI.L #imm,D0","suite":3,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1176,"cal":[17,5],"vec_cal":0,"ticks":[2483,115],"vec":0}
+{"name":"3 words: LEA (xxx).L,A1","suite":3,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1176,"cal":[17,5],"vec_cal":0,"ticks":[2484,118],"vec":0}
+{"name":"3 words: MOVE.L (xxx).L,D0","suite":3,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1111,"cal":[18,5],"vec_cal":0,"ticks":[2347,109],"vec":0}
+{"name":"3 words: MOVE.L D0,(xxx).L","suite":3,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1111,"cal":[18,5],"vec_cal":0,"ticks":[2347,109],"vec":0}
+{"name":"3 words: MOVE.L #imm,(A0)","suite":3,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1052,"cal":[19,5],"vec_cal":0,"ticks":[2256,136],"vec":0}
+{"name":"4 words: MOVE.L #imm,4(A0) (UM 2)","suite":3,"mode":"cb","units":64,"um":2,"bsetup":1,"K":909,"cal":[22,4],"vec_cal":0,"ticks":[3777,118],"vec":0}
+{"name":"5 words: MOVE.L #imm,(xxx).L (UM 2)","suite":3,"mode":"cb","units":64,"um":2,"bsetup":1,"K":769,"cal":[26,5],"vec_cal":0,"ticks":[3178,77],"vec":0}
+{"name":"5 words: MOVE.L (xxx).L,(xxx).L (UM 2)","suite":3,"mode":"cb","units":64,"um":2,"bsetup":1,"K":714,"cal":[28,4],"vec_cal":0,"ticks":[2952,72],"vec":0}
+{"name":"5 words: CMPI.L #imm,(xxx).L (UM 2)","suite":3,"mode":"cb","units":64,"um":2,"bsetup":1,"K":714,"cal":[28,5],"vec_cal":0,"ticks":[2951,72],"vec":0}
+{"name":"1 + 3 words: MOVE.L D0,D1 / MOVE.L #imm,D0","suite":3,"mode":"cb","units":64,"um":2,"bsetup":1,"K":909,"cal":[22,5],"vec_cal":0,"ticks":[3747,90],"vec":0}
+{"name":"1 + 2 words: MOVE.L D0,D1 / ADDI.W #1,D0","suite":3,"mode":"cb","units":64,"um":2,"bsetup":1,"K":1176,"cal":[17,5],"vec_cal":0,"ticks":[4839,115],"vec":0}
+{"name":"BRA.S","suite":3,"mode":"cb","units":64,"um":2,"bsetup":1,"K":952,"cal":[21,5],"vec_cal":0,"ticks":[3925,94],"vec":0}
+{"name":"BRA.L","suite":3,"mode":"cb","units":64,"um":2,"bsetup":1,"K":689,"cal":[29,4],"vec_cal":0,"ticks":[2850,69],"vec":0}
+{"name":"JMP (xxx).L","suite":3,"mode":"cb","units":64,"um":3,"bsetup":1,"K":714,"cal":[28,5],"vec_cal":0,"ticks":[4383,72],"vec":0}
+{"name":"JMP (d16,PC)","suite":3,"mode":"cb","units":64,"um":6,"bsetup":1,"K":833,"cal":[24,5],"vec_cal":0,"ticks":[10112,83],"vec":0}
+{"name":"BRA.S to a 3-word instruction (MOVE.L #imm,D0)","suite":3,"mode":"cb","units":64,"um":3,"bsetup":1,"K":606,"cal":[33,5],"vec_cal":0,"ticks":[3729,61],"vec":0}
+{"name":"BNE.S taken","suite":3,"mode":"cb","units":64,"um":2,"bsetup":1,"K":952,"cal":[21,4],"vec_cal":0,"ticks":[3954,94],"vec":0}
+{"name":"BNE.S not taken (in a row)","suite":3,"mode":"cb","units":64,"um":3,"bsetup":1,"K":1333,"cal":[15,5],"vec_cal":0,"ticks":[8196,130],"vec":0}
+{"name":"BNE.W not taken (in a row)","suite":3,"mode":"cb","units":64,"um":3,"bsetup":1,"K":1000,"cal":[20,5],"vec_cal":0,"ticks":[6153,99],"vec":0}
+{"name":"loop: ROL/BCC/[MOVEQ]/DBRA x100, carry never (UM 8)","suite":3,"mode":"cb","units":100,"um":8,"bsetup":1,"K":666,"cal":[30,5],"vec_cal":0,"ticks":[16929,109],"vec":0}
+{"name":"loop: ROL/BCC/[MOVEQ]/DBRA x100, carry always (UM 10)","suite":3,"mode":"cb","units":100,"um":10,"bsetup":1,"K":555,"cal":[36,5],"vec_cal":0,"ticks":[17534,92],"vec":0}
+{"name":"loop: ROL/BCC/[MOVEQ]/DBRA x100, carry every other time (UM 9)","suite":3,"mode":"cb","units":100,"um":9,"bsetup":1,"K":500,"cal":[40,5],"vec_cal":0,"ticks":[17415,83],"vec":0}
+{"name":"loop: ROL/BCC/[MOVEQ]/DBRA x100, carry 2 of 3 (UM 9.33)","suite":3,"mode":"cb","units":100,"um":9,"bsetup":1,"K":512,"cal":[39,5],"vec_cal":0,"ticks":[17668,85],"vec":0}
+{"name":"loop: ROL/BCC/[MOVEQ]/DBRA x100, carry 3 of 4 (UM 9.5)","suite":3,"mode":"cb","units":100,"um":9,"bsetup":1,"K":540,"cal":[37,5],"vec_cal":0,"ticks":[17534,89],"vec":0}
+{"name":"loop: ROL/BCC/[MOVEQ]/DBRA x100, carry 1 of 4 (UM 8.5)","suite":3,"mode":"cb","units":100,"um":8,"bsetup":1,"K":571,"cal":[35,5],"vec_cal":0,"ticks":[17163,97],"vec":0}
+{"name":"MOVEQ #0,D0 / DBRA D0,itself (loops 0 times, then falls out)","suite":3,"mode":"cb","units":64,"um":5,"bsetup":1,"K":645,"cal":[31,4],"vec_cal":0,"ticks":[11675,65],"vec":0}
+{"name":"MOVEQ #1,D0 / DBRA D0,itself (loops 1 times, then falls out)","suite":3,"mode":"cb","units":64,"um":8,"bsetup":1,"K":465,"cal":[43,5],"vec_cal":0,"ticks":[10567,48],"vec":0}
+{"name":"MOVEQ #2,D0 / DBRA D0,itself (loops 2 times, then falls out)","suite":3,"mode":"cb","units":64,"um":11,"bsetup":1,"K":400,"cal":[50,5],"vec_cal":0,"ticks":[11473,42],"vec":0}
+{"name":"MOVEQ #3,D0 / DBRA D0,itself (loops 3 times, then falls out)","suite":3,"mode":"cb","units":64,"um":14,"bsetup":1,"K":344,"cal":[58,5],"vec_cal":0,"ticks":[11943,37],"vec":0}
+{"name":"MOVEQ #7,D0 / DBRA D0,itself (loops 7 times, then falls out)","suite":3,"mode":"cb","units":64,"um":26,"bsetup":1,"K":222,"cal":[90,5],"vec_cal":0,"ticks":[13058,25],"vec":0}
+{"name":"loop of 2: MOVEQ #1,D0 / SUBQ.L #1,D0 + BGE.S (2 turns)","suite":3,"mode":"cb","units":64,"um":8,"bsetup":1,"K":487,"cal":[41,5],"vec_cal":0,"ticks":[12573,50],"vec":0}
+{"name":"BSR.W / RTS","suite":3,"mode":"cb","units":32,"um":7,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[10164,139],"vec":0}
+{"name":"JSR (xxx).L / RTS","suite":3,"mode":"cb","units":32,"um":8,"bsetup":1,"K":1176,"cal":[17,5],"vec_cal":0,"ticks":[9552,115],"vec":0}
+{"name":"JSR 0(A2) / RTS","suite":3,"mode":"cb","units":32,"um":9,"bsetup":1,"K":1111,"cal":[18,4],"vec_cal":0,"ticks":[11217,109],"vec":0}
+{"name":"BSR.W / BSR.S / RTS / RTS (two deep)","suite":3,"mode":"cb","units":32,"um":14,"bsetup":1,"K":1000,"cal":[20,5],"vec_cal":0,"ticks":[14138,99],"vec":0}
+{"name":"PEA 4(PC) / RTS (a return no call made)","suite":3,"mode":"cb","units":32,"um":9,"bsetup":1,"K":909,"cal":[22,5],"vec_cal":0,"ticks":[12171,90],"vec":0}
+{"name":"LEA 4(PC),A0 / JMP (A0)","suite":3,"mode":"cb","units":32,"um":5,"bsetup":1,"K":1176,"cal":[17,5],"vec_cal":0,"ticks":[9811,115],"vec":0}
+{"name":"loop: MOVE.L #imm,D1 / DBRA (x100)","suite":3,"mode":"cb","units":100,"um":4,"bsetup":1,"K":1176,"cal":[17,5],"vec_cal":0,"ticks":[15002,152],"vec":0}
+{"name":"(empty: marker overhead)","suite":4,"mode":"cb","units":1,"um":0,"bsetup":1,"K":4000,"cal":[5,5],"vec_cal":0,"ticks":[380,380],"vec":0}
+{"name":"calls 4 deep, leaf RTS","suite":4,"mode":"cb","units":16,"um":28,"bsetup":1,"K":1000,"cal":[20,5],"vec_cal":0,"ticks":[14137,99],"vec":0}
+{"name":"calls 4 deep, leaf TRAP #0 / RTS (UM 28 + 29)","suite":4,"mode":"cb","units":16,"um":57,"bsetup":1,"K":487,"cal":[41,5],"vec_cal":0,"ticks":[16397,50],"vec":0}
+{"name":"calls 4 deep, leaf TRAP #0 / 16 x MOVEQ / RTS (UM 28 + 29 + 16)","suite":4,"mode":"cb","units":16,"um":73,"bsetup":1,"K":425,"cal":[47,5],"vec_cal":0,"ticks":[17731,44],"vec":0}
+{"name":"calls 4 deep, leaf MOVEA.L (A7)+,A0 / JMP (A0)","suite":4,"mode":"cb","units":16,"um":27,"bsetup":1,"K":909,"cal":[22,5],"vec_cal":0,"ticks":[14220,90],"vec":0}
+{"name":"call 1 deep, leaf TRAP #0 / RTS (UM 7 + 29)","suite":4,"mode":"cb","units":16,"um":36,"bsetup":1,"K":645,"cal":[31,5],"vec_cal":0,"ticks":[16396,65],"vec":0}
+{"name":"call 1 deep, leaf MOVEA.L (A7)+,A0 / JMP (A0)","suite":4,"mode":"cb","units":16,"um":6,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[9403,139],"vec":0}
+{"name":"Function call: 3 stack moves/JSR d16(PC)/LINK/MOVE.B/UNLK/RTS","suite":4,"mode":"cb","units":16,"um":21,"bsetup":1,"K":952,"cal":[21,5],"vec_cal":0,"ticks":[10479,94],"vec":0}
+{"name":"JSR d16(PC) / LINK A6,#0 / UNLK / RTS (UM 6+3+2+5)","suite":4,"mode":"cb","units":16,"um":16,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[12486,149],"vec":0}
+{"name":"JSR d16(PC) / RTS (UM 6+5)","suite":4,"mode":"cb","units":16,"um":11,"bsetup":1,"K":2000,"cal":[10,5],"vec_cal":0,"ticks":[11222,192],"vec":0}
+{"name":"LINK A6,#0 / UNLK A6","suite":4,"mode":"cb","units":16,"um":5,"bsetup":1,"K":2222,"cal":[9,5],"vec_cal":0,"ticks":[7873,213],"vec":0}
+{"name":"loop: SUBQ.L #1,D0 / BNE.W (x100), loop at +0 in the half-line","suite":4,"mode":"cb","units":100,"um":3,"bsetup":1,"K":1333,"cal":[15,5],"vec_cal":0,"ticks":[12953,172],"vec":0}
+{"name":"loop: SUBQ.L #1,D0 / BNE.W (x100), loop at +2 in the half-line","suite":4,"mode":"cb","units":100,"um":3,"bsetup":1,"K":1333,"cal":[15,5],"vec_cal":0,"ticks":[13004,172],"vec":0}
+{"name":"loop: SUBQ.L #1,D0 / BNE.W (x100), loop at +4 in the half-line","suite":4,"mode":"cb","units":100,"um":3,"bsetup":1,"K":1333,"cal":[15,5],"vec_cal":0,"ticks":[12995,172],"vec":0}
+{"name":"loop: SUBQ.L #1,D0 / BNE.W (x100), loop at +6 in the half-line","suite":4,"mode":"cb","units":100,"um":3,"bsetup":1,"K":1333,"cal":[15,5],"vec_cal":0,"ticks":[12995,172],"vec":0}
+{"name":"miss, clean victim: MOVE.L (A1),D0 / LEA 16(A1),A1 / DBRA","suite":4,"mode":"cb","units":64,"um":6,"bsetup":1,"K":130,"cal":[153,124],"vec_cal":0,"ticks":[18342,14905],"vec":0}
+{"name":"miss, clean victim: MOVE.L D0,(A1) / LEA / DBRA","suite":4,"mode":"cb","units":64,"um":6,"bsetup":1,"K":133,"cal":[150,133],"vec_cal":0,"ticks":[20395,15252],"vec":0}
+{"name":"miss, clean victim: ADDQ.L #1,(A1) / LEA / DBRA","suite":4,"mode":"cb","units":64,"um":6,"bsetup":1,"K":125,"cal":[159,133],"vec_cal":0,"ticks":[20430,14365],"vec":0}
+{"name":"miss, dirty victim: MOVE.L (A1),D0 / LEA 16(A1),A1 / DBRA","suite":4,"mode":"cb","units":64,"um":6,"bsetup":1,"K":123,"cal":[162,152],"vec_cal":0,"ticks":[23831,20165],"vec":0}
+{"name":"miss, dirty victim: MOVE.L D0,(A1) / LEA / DBRA","suite":4,"mode":"cb","units":64,"um":6,"bsetup":1,"K":97,"cal":[205,170],"vec_cal":0,"ticks":[19988,15906],"vec":0}
+{"name":"miss, dirty victim: ADDQ.L #1,(A1) / LEA / DBRA","suite":4,"mode":"cb","units":64,"um":6,"bsetup":1,"K":94,"cal":[212,170],"vec_cal":0,"ticks":[20000,15415],"vec":0}
+{"name":"miss, then use + 6 x ADDQ: MOVE.L (A1),D0 / ADD.L D0,D2 / ... / LEA / DBRA","suite":4,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":16,"cal":[202,121],"vec_cal":0,"ticks":[2524,1817],"vec":0}
+{"name":"miss, then the next long word: MOVE.L (A1),D0 / MOVE.L 4(A1),D2 / LEA / DBRA","suite":4,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":16,"cal":[159,122],"vec_cal":0,"ticks":[2411,1851],"vec":0}
+{"name":"ADDQ.L #1,(A0) / MOVE.L 4(A0),D0 (same line, other bytes)","suite":4,"mode":"cb","units":64,"um":2,"bsetup":1,"K":1250,"cal":[16,5],"vec_cal":0,"ticks":[7648,161],"vec":0}
+{"name":"MOVE.L D1,(A0) / MOVE.L 4(A0),D0 (same line, other bytes)","suite":4,"mode":"cb","units":64,"um":2,"bsetup":1,"K":1250,"cal":[16,5],"vec_cal":0,"ticks":[5183,161],"vec":0}
+{"name":"MOVE.L 8(A6),-(A7) / PEA 12(A6) / ADDQ.L #8,A7","suite":4,"mode":"cb","units":64,"um":5,"bsetup":1,"K":800,"cal":[25,5],"vec_cal":0,"ticks":[8138,104],"vec":0}
+{"name":"MOVE.L D0,-(A7) / PEA 12(A6) / ADDQ.L #8,A7","suite":4,"mode":"cb","units":64,"um":4,"bsetup":1,"K":1000,"cal":[20,5],"vec_cal":0,"ticks":[8159,130],"vec":0}
+{"name":"MOVEA.L (A0),A1 / MOVE.L (A1),D0 / MOVE.L 4(A1),D1","suite":4,"mode":"cb","units":64,"um":3,"bsetup":1,"K":952,"cal":[21,5],"vec_cal":0,"ticks":[11671,154],"vec":0}
+{"name":"MOVEA.L (A0),A1 / MOVE.L (A1),D0 / MOVEQ / MOVE.L 4(A1),D1","suite":4,"mode":"cb","units":64,"um":4,"bsetup":1,"K":800,"cal":[25,5],"vec_cal":0,"ticks":[9813,130],"vec":0}
+{"name":"(empty: marker overhead)","suite":5,"mode":"cb","units":1,"um":0,"bsetup":1,"K":5000,"cal":[4,5],"vec_cal":0,"ticks":[474,475],"vec":0}
+{"name":"RTE restores the CCR: MOVEQ/TRAP/Bcc, handler flips Z","suite":5,"mode":"cb","units":16,"um":-1,"bsetup":1,"K":16,"cal":[29,5],"vec_cal":0,"ticks":[351,6],"vec":0}
+{"name":"RTE to user mode, then MOVE.L D7,-(A7) to the USP (TRAP #3/#4)","suite":5,"mode":"cb","units":8,"um":-1,"bsetup":1,"K":16,"cal":[31,5],"vec_cal":0,"ticks":[392,7],"vec":0}
+{"name":"sort line partition, cache emptied first","suite":5,"mode":"cb","units":1,"um":-1,"bsetup":0,"K":11,"cal":[1760,4],"vec_cal":0,"ticks":[19432,5],"vec":0}
+{"name":"sort line partition, after the copy (warm, dirty)","suite":5,"mode":"cb","units":1,"um":-1,"bsetup":0,"K":8,"cal":[2279,6],"vec_cal":0,"ticks":[18024,5],"vec":0}
+{"name":"sort line partition, result checked","suite":5,"mode":"cb","units":1,"um":-1,"bsetup":0,"K":16,"cal":[586,4],"vec_cal":0,"ticks":[8441,6],"vec":0}
+{"name":"line filling: miss, MOVE.L D1,4(A1), MOVE.L 4(A1),D2, checked","suite":5,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":16,"cal":[80,31],"vec_cal":0,"ticks":[1253,222],"vec":0}
+{"name":"line filling: miss, MOVE.L D1,8(A1), MOVE.L 8(A1),D2, checked","suite":5,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":16,"cal":[76,31],"vec_cal":0,"ticks":[1254,222],"vec":0}
+{"name":"line filling: miss, MOVE.L D1,12(A1), MOVE.L 12(A1),D2, checked","suite":5,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":16,"cal":[76,31],"vec_cal":0,"ticks":[1255,222],"vec":0}
+{"name":"(empty: marker overhead)","suite":6,"mode":"cb","units":1,"um":0,"bsetup":1,"K":4000,"cal":[5,5],"vec_cal":0,"ticks":[380,380],"vec":0}
+{"name":"RAM read, cached: MOVE.L (A0),D0","suite":6,"mode":"cb","units":64,"um":1,"bsetup":1,"K":1818,"cal":[11,4],"vec_cal":0,"ticks":[3878,232],"vec":0}
+{"name":"VRAM read: MOVE.L (A0)+,D0","suite":6,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":909,"cal":[22,4],"vec_cal":0,"ticks":[12526,118],"vec":0}
+{"name":"VRAM read: MOVE.W (A0)+,D0","suite":6,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":1000,"cal":[20,5],"vec_cal":0,"ticks":[13050,130],"vec":0}
+{"name":"VRAM read: MOVE.B (A0)+,D0","suite":6,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":1000,"cal":[20,5],"vec_cal":0,"ticks":[12258,130],"vec":0}
+{"name":"VRAM write: MOVE.L D0,(A0)+","suite":6,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":1333,"cal":[15,4],"vec_cal":0,"ticks":[10907,171],"vec":0}
+{"name":"VRAM write: MOVE.W D0,(A0)+","suite":6,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[11683,183],"vec":0}
+{"name":"VRAM write: MOVE.B D0,(A0)+","suite":6,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":1333,"cal":[15,5],"vec_cal":0,"ticks":[10906,172],"vec":0}
+{"name":"VRAM to VRAM: MOVE.L (A0)+,(A1)+","suite":6,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":625,"cal":[32,5],"vec_cal":0,"ticks":[15377,181],"vec":0}
+{"name":"RAM to VRAM: MOVE.L (A1)+,(A0)+","suite":6,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":800,"cal":[25,8],"vec_cal":0,"ticks":[8129,130],"vec":0}
+{"name":"MOVE16 RAM to RAM: (A0)+,(A1)+","suite":6,"mode":"cb","units":16,"um":-1,"bsetup":1,"K":1538,"cal":[13,5],"vec_cal":0,"ticks":[11412,245],"vec":0}
+{"name":"MOVE16 RAM to VRAM: (A1)+,(A0)+","suite":6,"mode":"cb","units":16,"um":-1,"bsetup":1,"K":1428,"cal":[14,5],"vec_cal":0,"ticks":[10549,228],"vec":0}
+{"name":"ROM read: MOVE.L (A0)+,D0","suite":6,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":1250,"cal":[16,5],"vec_cal":0,"ticks":[2788,161],"vec":0}
+{"name":"ROM read, same long: MOVE.L (A0),D0","suite":6,"mode":"cb","units":64,"um":-1,"bsetup":1,"K":1818,"cal":[11,4],"vec_cal":0,"ticks":[4050,232],"vec":0}
+{"name":"VIA1 read: MOVE.B (A0),D0","suite":6,"mode":"cb","units":16,"um":-1,"bsetup":1,"K":909,"cal":[22,4],"vec_cal":0,"ticks":[14549,232],"vec":0}
