@@ -155,7 +155,17 @@ module ap68040_dmu
 	// E_S_START and is answered at its fill's last beat, as a load's is: its
 	// read is a load's (MC68040UM 4.6.1) and its write in WB a hit in the way
 	// just installed.  0: E_S_START, then E_FILL_INS, E_S_ACT, E_S_NEXT, E_S_DONE.
-	parameter bit          FAST_RMW = 1
+	parameter bit          FAST_RMW = 1,
+	// A copyback store that misses and allocates its line (FAST_STDONE) is
+	// answered at its fill's first beat, as a load is (EARLY_LD), not at the
+	// last: it goes on to WB while the line comes in, and WB merges its bytes
+	// into the line read buffer (bo_line, the later beats keeping out of
+	// them), so the line is installed dirty at the last beat with the store
+	// in it.  The instructions behind it go on meanwhile, and the next miss
+	// reaches DC2 as the fill ends instead of about four clocks after.
+	// Silicon's kit 2 rows have a store miss cost what a load miss does.
+	// MC68040UM 4.4.2, 4.6.1.  0: answered at the last beat (FAST_STDONE).
+	parameter bit          EARLY_ST = 1
 )
 (
 	input  logic        clk,
@@ -948,6 +958,9 @@ logic        e_fromline;          // the operand comes from bo_line (inhibited f
 logic        e_fillhit;           // ... from the line a load's own fill just installed
 logic        e_early;             // EARLY_LD: the fill's load was answered at its beat
 logic  [1:0] e_ig;                // ... and the clocks after its install settle (below)
+logic        e_est;               // EARLY_ST: ... and it was a store's fill
+logic        e_estd;              // ... whose bytes WB has merged into bo_line
+logic [15:0] bo_sm;               // ... those bytes (bmask order), kept from beats
 // EARLY_LD: DC1 lookups go on while an answered load's fill finishes; one
 // that reads the fill's set -- its own, or the next for an operand that
 // crosses a line -- waits until the install's tag and data writes have
@@ -1196,7 +1209,8 @@ wire lb_post_ans = LB_BEAT && lb_post && lb_ok && (e_st == E_IDLE) && !sn_frz &&
                    !(m3.r.v && m3.r.mem != M_LD) && !(m4.r.v && m4.r.mem != M_LD);
 wire dc2_slow = m2.r.v && !fast_now && !fast_wait && !(st_simple && !e_job) && !e_dc2_done && !e_job &&
                 !ex_st && !lb_post_ans;
-wire wb_slow  = wb_st && !wb_fast && !wb_fs && !wfs_p1 && !e_wst_done && !m4.pre;
+wire wb_slow  = wb_st && !wb_fast && !wb_fs && !wfs_p1 && !e_wst_done && !m4.pre &&
+                !(e_est && e_early);   // (EARLY_ST: wb_lbm, or wb_fast after the install)
 // A store leaving EX whose WB job would be E_IDLE's plain bus write (a
 // miss or the cache off, one part, not locked, not MOVE16): its job is
 // set up as it leaves, so the clock it enters WB is E_BUS's request
@@ -1261,11 +1275,18 @@ always_ff @(posedge clk)
 	if (!nreset || adv_dc2 || kill_now) s1_rep <= 1'b0;
 	else if (dm_s1 && dc2_slow) s1_rep <= 1'b1;
 
+// EARLY_ST: the store answered at its fill's first beat, in WB while the
+// fill goes on: its bytes go into bo_line (the way it was answered with is
+// the fill's, the line not installed yet)
+wire wb_lbm = EARLY_ST && wb_st && e_est && e_early && (e_st == E_BUS_W) && !sn_frz &&
+              !m4.split && m4.x.ok && !m4.x.flt && m4.x.hit && m4.x.cm == 2'b01 &&
+              !m4.r.lock && (m4.r.msz != SZ_Q) && !e_wst_done && !bo_err &&
+              m4.x.pa[CSH:4] == f_set && m4.x.way == f_way;
 // store ready: the fast store answers in its own WB cycle (the engine's
 // stores through the registered pulse)
 logic st_rdy_r, st_fault_r;
 assign st_rdy   = st_rdy_r || (wb_fast && !sn_frz) || (wfs_p1 && m4.x1.hit && !sn_frz) ||
-                  (wb_pre && !pre_err);
+                  (wb_pre && !pre_err) || wb_lbm;
 assign st_fault = st_rdy_r && st_fault_r;
 
 // a failed line fill: the long words of the line the access needs (this
@@ -1289,6 +1310,15 @@ wire ea_now = EARLY_LD && b_rvalid && bo.line && bo.rd && e_ret == E_FILL_INS &&
 wire ans_now = FAST_ANS && ea_now && (e_st == E_BUS_W) && !sn_frz &&
                (fill_need == (4'b0001 << b_rbeat));
 wire [31:0] ans_op = take({b_rdata, 96'd0}, {2'b00, e_va[1:0]}, e_n);
+// EARLY_ST: this clock's beat is the first of a store's own fill (the one
+// the store's address is in, which it needs none of: it takes only the
+// line), on the conditions FAST_STDONE answers it on at the last beat
+wire est_now = EARLY_ST && FAST_STDONE && FAST_STMISS && (e_st == E_BUS_W) &&
+               b_rvalid && bo.line && bo.rd && e_ret == E_FILL_INS && !e_early && !e_kill &&
+               m2.r.v && m2.r.mem == M_ST && m2.r.msz != SZ_Q && !m2.r.lock &&
+               e_sret == E_S_XL && !m2.split && fv == 2'd0 &&
+               !bo_err && !bo_tci && !b_rtci && !(pbe_r && pv_for == 2'd0) &&
+               b_rbeat == bo_pa[3:2];
 wire        fill_late_ok = (m2.r.mem == M_ST) ? (bo_got != 4'd0)
                                               : ((fill_need & ~bo_got) == 4'd0);
 // LB_LD: the long words DC2's load needs (one line: not split)
@@ -1450,6 +1480,7 @@ always_ff @(posedge clk) begin
 		e_ldata <= '0; e_flt <= 1'b0; e_faddr <= '0; e_fssw <= '0;
 		e_part <= 1'b0; e_x <= '0; e_va <= '0; e_n <= '0; e_acc <= '0; e_fromline <= 1'b0; e_fillhit <= 1'b0;
 		e_early <= 1'b0; e_ig <= 2'd0; lb_post <= 1'b0;
+		e_est <= 1'b0; e_estd <= 1'b0; bo_sm <= 16'd0;
 		e_breq <= 1'b0;
 		bo <= '0; bo_wd <= '0; bo_line <= '0; bo_err <= 1'b0; bo_rd <= '0;
 		bo_avec <= 1'b0; bo_tci <= 1'b0; bo_left <= '0; bo_pn <= '0; bo_pa <= '0;
@@ -2706,7 +2737,8 @@ always_ff @(posedge clk) begin
 				tway_b  <= f_way;
 				twd_b   <= f_tag;
 				vp_set = f_set; vp_wm[f_way] = 1'b1;
-				vp_lwe = 1'b1; vp_lv = 1'b1; vp_dwe = 1'b1; vp_dv = 1'b0;
+				vp_lwe = 1'b1; vp_lv = 1'b1; vp_dwe = 1'b1;
+				vp_dv = e_early && e_est && e_estd;   // (EARLY_ST: its store merged)
 				rrc <= rrc + 2'd1;
 			end
 			else if (pv_v) begin
@@ -2725,8 +2757,17 @@ always_ff @(posedge clk) begin
 				// bus error (no exception: what it needed arrived, MC68040UM
 				// 7.6.1) or TCI leaves the line unallocated, as above
 				e_early <= 1'b0; e_ig <= 2'd1;
-				lb_post <= !bo_err && !bo_tci;
+				e_est   <= 1'b0;
+				lb_post <= !bo_err && !bo_tci && !e_est;
 				e_st    <= E_IDLE;
+				// synthesis translate_off
+				// (EARLY_ST: a store answered at its first beat is lost with
+				// a line that is not installed; RAM never ends a fill so)
+				if (e_est && (bo_err || bo_tci)) begin
+					$display("FAIL: DMU: an early store's fill failed or was inhibited");
+					sim_kchk <= 1'b1;
+				end
+				// synthesis translate_on
 			end
 			else if (bo_err && fill_late_ok) begin
 				// a later beat of the line failed, but what the access needs
@@ -2891,7 +2932,10 @@ always_ff @(posedge clk) begin
 			end
 			if (b_rvalid) begin
 				if (bo.line) begin
-					bo_line[127 - 32*b_rbeat -: 32] <= b_rdata;
+					// (EARLY_ST: not over the bytes its store merged)
+					for (int j = 0; j < 4; j++)
+						if (!(e_est && bo_sm[4*(3 - b_rbeat) + j]))
+							bo_line[32*(3 - b_rbeat) + 8*j +: 8] <= b_rdata[8*j +: 8];
 					bo_got[b_rbeat] <= 1'b1;
 					if (b_rbeat == bo_pa[3:2]) bo_tci <= b_rtci;
 				end
@@ -2931,6 +2975,39 @@ always_ff @(posedge clk) begin
 					bo_rd   <= (bo_rd << (8 * bo_pn)) | grab(b_rdata, bo_pn, bo_pa[1:0]);
 					bo_avec <= b_ravec;
 				end
+				// EARLY_ST: a store's own fill answers it at its first beat,
+				// a hit in the way being filled; WB merges its bytes (wb_lbm)
+				// and the line is installed at the last beat, as a load's.
+				// No load is answered from the buffer (lb_ok): it would not
+				// have the store's bytes until WB.
+				if (est_now) begin
+					xres_t xf;
+					xf = e_x;
+					xf.hit = 1'b1;
+					xf.way = f_way;
+					e_x        <= xf;
+					m2.x       <= xf;
+					e_ldata    <= e_acc;
+					e_job      <= 1'b0;
+					e_dc2_done <= 1'b1;
+					e_early    <= 1'b1;
+					e_est      <= 1'b1;
+					e_estd     <= 1'b0;
+					bo_sm      <= 16'd0;
+					lb_ok      <= 1'b0;
+					steal      <= 1'b0;
+				end
+			end
+			// EARLY_ST: the store in WB, its bytes into the line buffer (after
+			// the beat above: its bytes win in a clock that has both)
+			if (wb_lbm) begin
+				for (int j = 0; j < 16; j++)
+					if (wbf_be[j]) bo_line[8*j +: 8] <= wbf_word[8*(j % 4) +: 8];
+				bo_sm      <= bo_sm | wbf_be;
+				e_estd     <= 1'b1;
+				st_rdy_r   <= !adv_wb;
+				st_fault_r <= 1'b0;
+				e_wst_done <= !adv_wb;
 			end
 			if (b_err && bo_ingnt) begin
 				// a push that ends in TEA: recorded for the access error the
@@ -2975,11 +3052,15 @@ always_ff @(posedge clk) begin
 					tset_b  <= f_set;
 					tway_b  <= f_way;
 					twd_b   <= f_tag;
+					// (EARLY_ST: dirty with its store's bytes, merged before
+					// or in this clock; else the store writes it from WB)
 					vp_set = f_set; vp_wm[f_way] = 1'b1;
-					vp_lwe = 1'b1; vp_lv = 1'b1; vp_dwe = 1'b1; vp_dv = 1'b0;
+					vp_lwe = 1'b1; vp_lv = 1'b1; vp_dwe = 1'b1;
+					vp_dv = e_est && (e_estd || wb_lbm);
 					rrc     <= rrc + 2'd1;
 					e_early <= 1'b0; e_ig <= 2'd1;
-					lb_post <= 1'b1;
+					e_est   <= 1'b0;
+					lb_post <= !e_est;
 					steal   <= 1'b0;
 					e_st    <= E_IDLE;
 				end
