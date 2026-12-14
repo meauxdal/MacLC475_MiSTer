@@ -172,7 +172,7 @@ module ap68040_dmu
 	// through E_S_ACT: the request reaches the BIU a clock sooner.  E_S_ACT's
 	// other cases (a fault, a serialized or inhibited read) do not qualify.
 	// 0: through E_S_ACT as before.
-	parameter bit          FAST_LDMISS = 1
+	parameter bit          FAST_LDMISS = 0
 )
 (
 	input  logic        clk,
