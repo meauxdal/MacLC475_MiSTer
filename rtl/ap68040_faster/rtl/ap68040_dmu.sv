@@ -165,7 +165,14 @@ module ap68040_dmu
 	// reaches DC2 as the fill ends instead of about four clocks after.
 	// Silicon's kit 2 rows have a store miss cost what a load miss does.
 	// MC68040UM 4.4.2, 4.6.1.  0: answered at the last beat (FAST_STDONE).
-	parameter bit          EARLY_ST = 1
+	parameter bit          EARLY_ST = 1,
+	// A cachable load that misses in a fresh DC2 lookup (one part, not
+	// locked, not MOVE16, no older store to its line in WB) starts its line
+	// fill from E_IDLE, as a store's miss does (FAST_STMISS), instead of
+	// through E_S_ACT: the request reaches the BIU a clock sooner.  E_S_ACT's
+	// other cases (a fault, a serialized or inhibited read) do not qualify.
+	// 0: through E_S_ACT as before.
+	parameter bit          FAST_LDMISS = 1
 )
 (
 	input  logic        clk,
@@ -1319,6 +1326,8 @@ wire est_now = EARLY_ST && FAST_STDONE && FAST_STMISS && (e_st == E_BUS_W) &&
                e_sret == E_S_XL && !m2.split && fv == 2'd0 &&
                !bo_err && !bo_tci && !b_rtci && !(pbe_r && pv_for == 2'd0) &&
                b_rbeat == bo_pa[3:2];
+// FAST_ANS: ... DC2 released in that clock, as a load's beat does (ans_now)
+wire est_ans = FAST_ANS && est_now && !sn_frz;
 wire        fill_late_ok = (m2.r.mem == M_ST) ? (bo_got != 4'd0)
                                               : ((fill_need & ~bo_got) == 4'd0);
 // LB_LD: the long words DC2's load needs (one line: not split)
@@ -1956,6 +1965,18 @@ always_ff @(posedge clk) begin
 					if (FAST_STMISS && !e_job && m2.r.mem == M_ST && !m2.x.flt &&
 					    dc_en && !m2.r.pastc && !m2.r.noalloc && !bo_cancel &&
 					    m2.x.cm == 2'b01 && !m2.x.hit) begin
+						f_set  <= m2.r.a[CSH:4];
+						f_tag  <= m2.x.pa[31:CSH+1];
+						f_way  <= victim(lve_q, rrc);
+						e_sret <= E_S_XL;
+						start_fill(m2.x, m2.r.a);
+					end
+					// FAST_LDMISS: E_S_ACT's allocating read miss, now (a
+					// store in EX holds dc2_slow; hz covers one in WB)
+					if (FAST_LDMISS && !e_job && m2.r.mem == M_LD && m2.x.ok && !m2.x.flt &&
+					    !m2.x.hit && dc_en && !m2.x.cm[1] && !m2.r.lock && (m2.r.ack == 2'd0) &&
+					    (m2.r.msz != SZ_Q) && !m2.r.pastc && !m2.r.noalloc && !m2.split &&
+					    !hz && !bo_cancel) begin
 						f_set  <= m2.r.a[CSH:4];
 						f_tag  <= m2.x.pa[31:CSH+1];
 						f_way  <= victim(lve_q, rrc);
@@ -2986,10 +3007,12 @@ always_ff @(posedge clk) begin
 					xf.hit = 1'b1;
 					xf.way = f_way;
 					e_x        <= xf;
-					m2.x       <= xf;
+					// (FAST_ANS: DC2 may have moved on with it in this clock)
+					if (est_ans && adv_dc2) m3.x <= xf;
+					else                    m2.x <= xf;
 					e_ldata    <= e_acc;
 					e_job      <= 1'b0;
-					e_dc2_done <= 1'b1;
+					e_dc2_done <= !(est_ans && adv_dc2);
 					e_early    <= 1'b1;
 					e_est      <= 1'b1;
 					e_estd     <= 1'b0;
@@ -3713,7 +3736,7 @@ assign tw_busy = (e_st == E_TW_START) || (e_st == E_TW_DESC) || (e_st == E_TW_DE
 
 // DC2 answer
 // once the engine has taken the DC2 uop, only its completion releases it
-assign dc2_rdy = !m2.r.v || e_dc2_done || ans_now || s1_rep || (!e_job && (fast_now || st_simple));
+assign dc2_rdy = !m2.r.v || e_dc2_done || ans_now || est_ans || s1_rep || (!e_job && (fast_now || st_simple));
 assign ldata   = e_dc2_done ? e_ldata : ans_now ? ans_op : fast_data;
 // for AG's capture of a load into a base or index (a short path): the long
 // word of the line the address points at -- the operand itself for an
