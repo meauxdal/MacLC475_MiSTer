@@ -173,7 +173,10 @@ module ap68040_dmu
 	// line is installed dirty at the last beat.  No load is answered from
 	// the buffer meanwhile (lb_ok).  Silicon's kit 2 ADDQ.L #1,(A1) miss
 	// rows cost about what a load miss does.  0: answered at the last beat.
-	parameter bit          EARLY_RMW = 1,
+	// Off: on hardware (A81) it corrupted the Mac OS heap within a
+	// Speedometer run, though every sim passed; see
+	// docs/EARLY_RMW_A81_CRASH.md.
+	parameter bit          EARLY_RMW = 0,
 	// A cachable load that misses in a fresh DC2 lookup (one part, not
 	// locked, not MOVE16, no older store to its line in WB) starts its line
 	// fill from E_IDLE, as a store's miss does (FAST_STMISS), instead of
