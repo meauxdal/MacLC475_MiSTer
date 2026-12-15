@@ -142,6 +142,14 @@ module ap68040_dmu
 	// fill) rather than through E_PUSHV_B and E_BUS: two clocks earlier.
 	// MC68040UM 4.6.2: the push follows the line read.  0: as before.
 	parameter bit          FAST_PUSH = 1,
+	// FAST_PUSH's request is up before E_IDLE's edge: from the fill's
+	// beats on (an early fill, which ends straight in E_IDLE) the BIU takes
+	// it back to back at the fill's last TA (its B2B), and in E_IDLE itself
+	// from the push buffer's registers, so the push's TS follows the line
+	// read at once (MC68040UM 4.6.2) rather than two clocks later.  Kit 2:
+	// a victim push costs silicon about what a CPUSHA push does.
+	// 0: E_IDLE raises e_breq for the next clock, as before.
+	parameter bit          PRE_PUSH = 1,
 	// CPUSH's scan pushes a dirty line from E_M_SCAN2 itself: the scan's
 	// stolen read already holds the set's data and tags, so the line goes
 	// to the push buffer there (E_PUSHV_W's work) and E_PUSHV and E_PUSHVW
@@ -1358,6 +1366,18 @@ wire  [3:0] lb_need = ((4'b1111 << m2.r.a[3:2]) & (4'b1111 >> (2'd3 - lb_last[3:
 // BIU request from the engine's bus step
 //--------------------------------------------------------------------------
 logic e_breq;
+// PRE_PUSH: the push of the victim in the push buffer, asked for from
+// registers only.  pp_pre while an early fill is on the bus (its last TA
+// goes to E_IDLE: the EARLY_LD install below), pp_idle in E_IDLE, both
+// exactly where E_IDLE's FAST_PUSH branch will take (or takes) the push.
+// wfs_p1 cannot rise at pp_pre's edge (wb_fs needs E_IDLE), nor e_exw
+// (set in E_IDLE).  Not a locked push: the BIU starts no B2B with one.
+wire pp_ok   = PRE_PUSH && FAST_PUSH && pv_v && !pv_lock && !e_exw && !bo_cancel &&
+               !sn_frz && !wfs_p1;
+wire pp_pre  = pp_ok && (e_st == E_BUS_W) && bo_ingnt && bo.line && bo.rd &&
+               (e_ret == E_FILL_INS) && e_early && (fv == 2'd0) && !bo_err && !bo_tci;
+wire pp_idle = pp_ok && (e_st == E_IDLE);
+wire pp_req  = pp_pre || pp_idle;
 logic [5:0] pe_vram;               // perf strobes, dbg_perf[10:5]
 logic [3:0] pe_mmu;                 // perf strobes, dbg_perf[14:11]
 always_comb begin
@@ -1383,6 +1403,20 @@ always_comb begin
 	b_wdata      = bo.line ? bo_line :
 	               {96'd0, (bo_np == 3'd1) ? {4{bo_wdx[31:24]}} :
 	                       (bo_np == 3'd2) ? {2{bo_wdx[31:16]}} : bo_wdx};
+	// PRE_PUSH: the push as E_IDLE's FAST_PUSH branch sets it up, from the
+	// push buffer (the fill on the bus is latched in the BIU and, a read,
+	// takes no data; E_IDLE copies pv_line to bo_line for the later beats)
+	if (pp_req) begin
+		b_req        = 1'b1;
+		b_breq       = '0;
+		b_breq.addr  = {pv_lpa, 4'd0};
+		b_breq.siz   = SIZ_LINE;
+		b_breq.rd    = 1'b0;
+		b_breq.tt    = TT_NORMAL;
+		b_breq.tm    = TM_PUSH;
+		b_breq.tln   = pv_tln;
+		b_wdata      = pv_line;
+	end
 end
 
 // (a stale lookup waits the clock its set is read again, rather than
@@ -1795,6 +1829,14 @@ always_ff @(posedge clk) begin
 		//--------------------------------------------------------------
 		// engine (frozen while the snooper has the cache)
 		//--------------------------------------------------------------
+		// synthesis translate_off
+		// (PRE_PUSH: a grant in E_IDLE is pp_pre's, for the push taken there)
+		if (b_gnt && e_st == E_IDLE &&
+		    (sn_frz || wfs_p1 || !pv_v || !FAST_PUSH || bo_cancel || e_exw)) begin
+			$display("FAIL: dmu: a grant in E_IDLE with no push to take it");
+			$finish;
+		end
+		// synthesis translate_on
 		if (!sn_frz)
 		case (e_st)
 		E_IDLE: begin
@@ -1833,6 +1875,14 @@ always_ff @(posedge clk) begin
 					e_ret    <= E_IDLE;
 					e_breq   <= 1'b1;
 					e_st     <= E_BUS_W;
+					if (b_gnt) begin
+						// PRE_PUSH: the BIU took it at the fill's last TA
+						// (pp_pre); a grant from this clock's pp_idle
+						// comes in E_BUS_W
+						bo_pn    <= 3'd4;
+						bo_ingnt <= 1'b1;
+						e_breq   <= 1'b0;
+					end
 				end
 				else e_st <= E_PUSHV_B;
 			end
