@@ -11,8 +11,8 @@
 //    command.  This matches the AP68040 cache's four-beat refill pattern and
 //    removes three serialized clk_sys/clk_ram handshakes per cache miss.
 //    A write is one controller access: its two words go out as WRITEs back
-//    to back, and queued longwords in an open row follow at three clk_ram
-//    each (2026-12-12; NO_WRITE_BURST=1 still, no burst writes).
+//    to back, and queued longwords in an open row follow at two clk_ram
+//    each, one WRITE a clock (2026-12-15; NO_WRITE_BURST=1 still).
 //
 //  * THE RELATED CLOCKS USE TIMED HALF-CYCLE HANDOFFS.  clk_sys and clk_ram
 //    are phase-aligned 1:3 outputs of the same PLL.  Capturing the request and

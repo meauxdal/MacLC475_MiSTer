@@ -56,8 +56,8 @@ module sdram #(
 	// A write is a longword (2026-12-12): din/bs at the even word addr,
 	// din_lo/bs_lo at the word after it, issued as two WRITEs back to back.
 	// wr_done is high in the clock the second one goes out; a page-hit write
-	// presented the clock after it is taken without passing through IDLE,
-	// so queued longwords stream at three clocks each.
+	// presented the clock after it issues its first WRITE at once, so queued
+	// longwords stream at two clocks each, one WRITE a clock.
 	input      [15:0] din_lo,
 	input       [1:0] bs_lo,
 	output            wr_done,
@@ -299,7 +299,9 @@ always @(posedge clk) begin
 			STATE_IDLE_3: state <= STATE_IDLE_2;
 			STATE_IDLE_2: state <= STATE_IDLE_1;
 			// After a write (saved_wr): the next longword, if it is in the open
-			// row and no refresh is due, goes straight to its WRITEs.  Only a
+			// row and no refresh is due, issues its first WRITE here and its
+			// second in WR2, so queued longwords stream one WRITE a clock, two
+			// clocks a longword (2026-12-15; it was three, through RW).  Only a
 			// page hit, so nothing here needs tWR before a PRECHARGE, and only
 			// after a write, so DQ is never turned around from a read.
 			STATE_IDLE_1: begin
@@ -307,12 +309,15 @@ always @(posedge clk) begin
 					{cas_addr[12:9],saved_bank,saved_row,cas_addr[8:0]} <= {~bs, 1'b0, addr[25:1]};
 					chip          <= addr[26];
 					saved_chip    <= addr[26];
-					saved_data    <= din;
 					saved_data_lo <= din_lo;
 					saved_bs_lo   <= bs_lo;
 					ready         <= 0;
+					command       <= CMD_WRITE;
 					SDRAM_BA      <= req_bank;
-					state         <= STATE_RW;
+					SDRAM_A       <= {~bs, 1'b0, addr[25], addr[9:1]};
+					dq_out        <= din;
+					dq_oe         <= 1;
+					state         <= STATE_WR2;
 				end
 				else state <= STATE_IDLE;
 			end
