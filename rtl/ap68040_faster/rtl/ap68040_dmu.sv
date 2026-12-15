@@ -195,7 +195,14 @@ module ap68040_dmu
 	// through E_S_ACT: the request reaches the BIU a clock sooner.  E_S_ACT's
 	// other cases (a fault, a serialized or inhibited read) do not qualify.
 	// 0: through E_S_ACT as before.
-	parameter bit          FAST_LDMISS = 0
+	parameter bit          FAST_LDMISS = 0,
+	// A plain read of the no-side-effect window (PA_NS_*: the frame buffer)
+	// that DC2 hands the engine fresh goes from E_IDLE straight to E_BUS,
+	// E_S_START's copy and request set up as it is scheduled: the request
+	// reaches the BIU a clock sooner.  QuickDraw's VRAM reads are one bus
+	// transfer each; kit 2 has silicon at 5.2 clocks a read in all sizes,
+	// the core at 6 a read cache hit.  0: through E_S_START as before.
+	parameter bit          FAST_NSRD = 1
 )
 (
 	input  logic        clk,
@@ -2051,6 +2058,38 @@ always_ff @(posedge clk) begin
 						e_sret <= E_S_XL;
 						start_fill(m2.x, m2.r.a);
 					end
+				end
+				else if (FAST_NSRD && ns_rd && !e_job) begin
+					// E_S_START's copy and its PA_NS bus read, now (the
+					// lookup is a cache-inhibited miss: no line going into
+					// the set changes it)
+					logic m16;
+					m16 = (m2.r.msz == SZ_Q);
+					e_job  <= 1'b1;
+					e_part <= 1'b0;
+					e_va   <= m2.r.a;
+					e_x    <= m2.x;
+					e_acc  <= '0;
+					e_flt  <= 1'b0;
+					e_fromline <= 1'b0;
+					e_fillhit  <= 1'b0;
+					e_n    <= nbytes(m2.r.msz);
+					sp_dw  <= 1'b0;
+					sp_job <= 1'b0;
+					bo.line  <= m16;
+					bo.rd    <= 1'b1;
+					bo.tt    <= m16 ? TT_MOVE16 : fc_tt(m2.r.fc);
+					bo.tm    <= fc_tm(m2.r.fc);
+					bo.upa   <= m2.x.upa;
+					bo.ci    <= 1'b1;
+					bo.lock  <= 1'b0;
+					bo.locke <= 1'b0;
+					bo.ack   <= 2'd0;
+					bo.tln   <= 2'd0;
+					bo_pa    <= m16 ? {m2.x.pa[31:4], 4'd0} : m2.x.pa;
+					bo_left  <= m16 ? 3'd4 : nbytes(m2.r.msz);
+					e_ret    <= E_S_BUSD;
+					e_st     <= E_BUS;
 				end
 				if ((m2.r.mem == M_LD || m2.r.mem == M_RMW) && m2.x.ok && !m2.x.flt &&
 				    m2.x.pa[31:21] == 11'b1111_1001_000)
