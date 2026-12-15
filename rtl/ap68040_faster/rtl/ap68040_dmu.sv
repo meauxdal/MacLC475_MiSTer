@@ -211,7 +211,14 @@ module ap68040_dmu
 	// could land as the line is read) or a write to the set at this edge.
 	// Kit 2: silicon's MOVE16 costs 9.39 clocks to VRAM, the core's 15.
 	// 0: E_IDLE, E_S_START, E_S_RDW, E_S_RD2, E_S_NEXT, E_S_DONE as before.
-	parameter bit          FAST_M16RD = 1
+	parameter bit          FAST_M16RD = 1,
+	// The early MOVE16 store (m16_pre1) as its source read leaves DC2 right
+	// after its stolen line read: DC1's lookup is stale then (the steal had
+	// the ports), so the store would wait a clock for a fresh one.  It uses
+	// instead the last good lookup it made before the steal (m16s), kept
+	// while nothing could change it, and leaves DC1 at once: 1 clock less a
+	// MOVE16.  0: the store waits for a fresh lookup, as before.
+	parameter bit          FAST_M16ST = 1
 )
 (
 	input  logic        clk,
@@ -1069,6 +1076,10 @@ logic        pre_done;            // it ended (until its uop leaves WB)
 logic        pre_err;             // ... with a bus error
 logic        m16_alone;           // a MOVE16 read left DC2 alone (m16a for
                                   // the next memory uop into DC2)
+// FAST_M16ST: DC1's last good lookup of its uop (m16s_x), kept while no
+// tag, valid bit, line or ATC entry could change under it (m16s_v)
+logic        m16s_v;
+xres_t       m16s_x;
 // engine states that write no data, tag or valid bit: the RAM outputs a
 // lookup captured stay good (a fast split read; the RAM re-reads the held
 // DC1 set after its stolen read, steal_q)
@@ -1315,6 +1326,30 @@ wire m16_pre1 = (PA_NS_MASK != 32'h0) && FAST_BUS && adv_dc1 && m1.v && !m1_stal
                 x_dc1.ok && !x_dc1.flt && !(x_dc1.hit && dc_en) &&
                 (!x_dc1.cm[1] || ((x_dc1.pa & PA_NS_MASK) == PA_NS_MATCH)) &&
                 !m1.lock && (m1.ack == 2'd0) && !e_pre && !pre_done;
+// FAST_M16ST: the same with DC1's lookup stale only because the source
+// read's steal just ended (steal_q), from the kept lookup (m16s_x).  It
+// lets DC1 go (dm_hold1) without adv_dc2: should the source read not
+// leave DC2, stall_dc2 holds DC1 anyway, so m16_pre2 (with adv_dc1) has
+// m16_ld_out
+wire m16s_ok = FAST_M16ST && (PA_NS_MASK != 32'h0) && FAST_BUS && m16s_v && m1.v &&
+               (m1.mem == M_ST) && (m1.msz == SZ_Q) && !m1.lock && (m1.ack == 2'd0) &&
+               m16s_x.ok && !m16s_x.flt && !(m16s_x.hit && dc_en) &&
+               (!m16s_x.cm[1] || ((m16s_x.pa & PA_NS_MASK) == PA_NS_MATCH)) &&
+               (e_st == E_IDLE) && !steal && !sn_frz && !sn_rset &&
+               m2.r.v && (m2.r.mem == M_LD) && (m2.r.msz == SZ_Q) &&
+               e_dc2_done && !e_flt && !dm_older && !kill_now &&
+               !e_pre && !pre_done;
+wire m16_pre2 = m16s_ok && adv_dc1;
+always_ff @(posedge clk)
+	if (!nreset || !FAST_M16ST) m16s_v <= 1'b0;
+	else if (adv_ag || adv_dc1 || kill_now || !m1.v ||
+	         tw_b || atc_wr || (dw && dw_src != 2'd0) || sn_frz || sn_rset ||
+	         !(e_st == E_IDLE || e_st == E_S_RDW || e_st == E_S_RD2 || e_busq))
+		m16s_v <= 1'b0;   // a new uop, or a lookup that may have changed
+	else if (!m1_stale && !steal && !steal_q) begin
+		m16s_v <= 1'b1;   // DC1's lookup this clock is good
+		m16s_x <= x_dc1;
+	end
 // A second slot's load is answered by the fast path or not at all: what
 // would take the engine -- a miss, a noncachable or split access, a table
 // search, a fault -- ends it with a fault at once, which the back end
@@ -1464,7 +1499,8 @@ wire lb_adv1 = LB_LD && e_early && lb_ok && m1.v && m1.mem == M_LD && m1.msz != 
 wire   dm_h1e   = sn_frz || steal || steal_q ||
                   (e_st != E_IDLE && e_st != E_W_START &&
                    e_st != E_W_PART && e_st != E_W_DONE && !e_busq);
-assign dm_hold1 = m1_go2 || (m1.v && m1_stale && !lb_adv1) || ((m1.v || !FREE_DC1) && dm_h1e);
+assign dm_hold1 = m1_go2 || (m1.v && m1_stale && !lb_adv1 && !m16s_ok) ||
+                  ((m1.v || !FREE_DC1) && dm_h1e && !m16s_ok);
 
 // the table walk's descriptor line in the cache: the hit and its way, from
 // the tags and valid bits read at the walk's set (tw_busy: the valid copy
@@ -1678,7 +1714,7 @@ always_ff @(posedge clk) begin
 
 		if (adv_dc1) begin
 			m2.r     <= m1;
-			m2.x     <= x_dc1;
+			m2.x     <= m16s_ok ? m16s_x : x_dc1;
 			m2.split <= m1_split;
 			m2.x1    <= '0;
 			m2.pre   <= 1'b0;
@@ -1980,12 +2016,12 @@ always_ff @(posedge clk) begin
 				e_st     <= E_BUS;
 				// (its perf count: in E_BUS, once the store is in WB)
 			end
-			else if ((m16_pre || m16_pre1) && !kill_now) begin
+			else if ((m16_pre || m16_pre1 || m16_pre2) && !kill_now) begin
 				// the early MOVE16 store: E_W_START's line write, from DC2
 				// (or from DC1 as the store enters DC2)
 				logic [2:0] pfc; xres_t px;
 				pfc = m16_pre ? m2.r.fc : m1.fc;
-				px  = m16_pre ? m2.x : x_dc1;
+				px  = m16_pre ? m2.x : m16_pre2 ? m16s_x : x_dc1;
 				bo.line  <= 1'b1;
 				bo.rd    <= 1'b0;
 				bo.tt    <= TT_MOVE16;

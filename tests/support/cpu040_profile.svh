@@ -134,6 +134,13 @@ always @(posedge clk) begin
                  dut.cpu.cpu.dmu.b_done, dut.cpu.cpu.dmu.dm_older,
                  dut.cpu.cpu.dmu.dc2_slow, dut.cpu.cpu.dmu.dm_hold1,
                  dut.cpu.cpu.dmu.kill_now);
+        $display("TRACEM %0d pre=%b pre1=%b ldout=%b alone=%b m1mem=%0d m1msz=%0d m2m16a=%b m2pre=%b epre=%b pdone=%b m1st=%b",
+                 profile_cycles, dut.cpu.cpu.dmu.m16_pre, dut.cpu.cpu.dmu.m16_pre1,
+                 dut.cpu.cpu.dmu.m16_ld_out, dut.cpu.cpu.dmu.m16_alone,
+                 dut.cpu.cpu.dmu.m1.mem, dut.cpu.cpu.dmu.m1.msz,
+                 dut.cpu.cpu.dmu.m2.m16a, dut.cpu.cpu.dmu.m2.pre,
+                 dut.cpu.cpu.dmu.e_pre, dut.cpu.cpu.dmu.pre_done,
+                 dut.cpu.cpu.dmu.m1_stale);
     end
 end
 
