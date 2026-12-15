@@ -67,3 +67,11 @@ Scored against the real Quadra 800 (`results/allinone/*_hardware_quadra800_2026-
 - Kit copyback miss rows (silicon / A77 / A78 / A80): clean store 17.40 / 23.08 / 19.28 / 18.87, clean read 12.43 / 13.95 / 13.18 / 13.99, dirty store 17.48 / 23.37 / 20.98 / 21.01, dirty read 12.27 / 16.16 / 14.86 / 16.21. As expected, the store rows keep A78's gain (EARLY_ST) and the load rows return to A77's values (no FAST_LDMISS).
 - The other load-miss rows also return to A77: miss then the next long word 18.11 (A78 17.45, real 13.49), line filling 33.3 (A78 32.2, real 29-30), sort line partition cold 57407 and warm 73186 (A78 56363 / 71882, real 42935 / 56310).
 - ADDQ.L #1,(A1) miss rows are unchanged: clean 23.99 (real 19.40), dirty 24.30 (real 17.46). This is still the largest kit miss-row gap and the target of the planned `FAST_RMW` change.
+
+`*_core_A84_kit2_36MB_2026-12-15.jsonl` (with its `progress_` file): a fresh kit 2 disk on `MacLC475_A84` (c75fb0c: `FAST_NSRD` on, a frame buffer read started from E_IDLE; `EARLY_RMW`, `PRE_PUSH` and `FAST_LDMISS` off) at 36 MB on the bedroom MiSTer. It finished in one boot with no hangs, and `ENV` matches silicon.
+
+- cpu, fpu, saverestore, integration and mmu_full are byte-identical to A80. hw differs only in run-to-run values.
+- timing against silicon (geometric mean, 200 rows per mode): write-through 0.947x, copyback 0.998x (A80 0.949x / 1.001x).
+- VRAM reads (silicon / A80 / A84), both modes: MOVE.L 5.24 / 6.81 / 5.79, MOVE.W 5.22 / 6.44 / 5.45, MOVE.B 5.22 / 6.05 / 5.05. This is what the profile-vsdram sim predicted for `FAST_NSRD` (5.8 / 5.5 / 5.3). The remaining MOVE.L gap is the read cache miss every second line.
+- MOVE16 rows did not move: write-through RAM to RAM 15.14 (real 11.18), RAM to VRAM 15.03 (real 9.39); copyback 14.47 / 14.44 (real 12.03 / 10.14).
+- One unexplained change: write-through "miss, then use + 6 x ADDQ" went from 20.01 to 22.53 (real 18.42), while the same row in copyback went from 22.38 to 22.13. `FAST_NSRD` only touches frame buffer reads, so this may be run-to-run variation; check it on the next kit run.
