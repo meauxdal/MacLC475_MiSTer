@@ -137,8 +137,9 @@ always @(posedge clk) begin
     end
 end
 
-integer vrd_unroll = 1, vrd_op = 'h2018;
+integer vrd_unroll = 1, vrd_op = 'h2018, m16_kit = 0;
 initial begin
+    void'($value$plusargs("M16_KIT=%d", m16_kit));
     void'($value$plusargs("VRD_UNROLL=%d", vrd_unroll));
     void'($value$plusargs("VRD_OP=%h", vrd_op));
 end
@@ -233,7 +234,19 @@ task automatic profile_loop(input integer which);
             profile_name[which] = "VRAM MOVE16 copy";
             emit16('hF620); emit16('h9000); // MOVE16 (A0)+,(A1)+
         end
-        10: begin
+        10: if (m16_kit != 0) begin
+            // +M16_KIT=1 (to VRAM) or 2 (to RAM): the timing kit's MOVE16
+            // rows, 16 back to back from 16 lines case 2 left in the data
+            // cache, both pointers reset every pass.  Tracing only: the
+            // run's result and beat checks are skipped
+            profile_name[which] = m16_kit == 1 ? "kit MOVE16 RAM to VRAM, cached source, x16" :
+                                                 "kit MOVE16 RAM to RAM, cached source, x16";
+            emit16('h41F9); emit32('h4000); // LEA $4000,A0
+            emit16('h43F9); emit32(m16_kit == 1 ? 'hF9008000 : 'h5040); // LEA dst,A1
+            repeat (16) begin
+                emit16('hF620); emit16('h9000); // MOVE16 (A0)+,(A1)+
+            end
+        end else begin
             // the same from RAM: the first 64 source lines are in the data
             // cache (case 2 read them), the rest come from the bus
             profile_name[which] = "RAM to VRAM MOVE16 copy";
@@ -367,6 +380,7 @@ task automatic run_profile;
     integer first_vq_full, first_vd_rd, first_vd_wr;
     integer run_vram_w;
     integer first_scan, first_urgent;
+    void'($value$plusargs("M16_KIT=%d", m16_kit)); // before the cases emit
     pc = 0; emit32('h7000); emit32('h40800400);
     pc = 'h400;
     emit16('hF4D8); // CINVA BC
@@ -504,7 +518,7 @@ task automatic run_profile;
             $display("; overlapping pipeline holds DC2=%0d WB=%0d", profile_dc2_hold, profile_wb_hold);
             if (engine_total != profile_cycles-first_cycle || biu_total != engine_total)
                 $fatal(1, "Profile state census does not cover the measured interval");
-            if (k >= 3 && k <= 10) begin : beat_check
+            if (k >= 3 && k <= 10 && !(k == 10 && m16_kit != 0)) begin : beat_check
                 // a MOVE16 moves a line: four beats each way
                 integer per;
                 per = k >= 9 ? 4 : k == 3 ? vrd_unroll : 1;
@@ -542,6 +556,10 @@ task automatic run_profile;
         wait (vram_inst.fifo_count == 0 && vram_inst.state == 0);
         @(negedge clk);
 `endif
+        if (m16_kit != 0) begin
+            $display("PROFILE: +M16_KIT: result and beat checks skipped");
+            continue;
+        end
         // five VRAM-writing loops (cases 4-8), 256 stores each, and twice
         // 256 MOVE16 line stores of four beats (cases 9 and 10)
         if (profile_beats[4] - run_vram_w != 3328)
