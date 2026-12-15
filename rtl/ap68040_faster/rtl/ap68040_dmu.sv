@@ -202,7 +202,16 @@ module ap68040_dmu
 	// reaches the BIU a clock sooner.  QuickDraw's VRAM reads are one bus
 	// transfer each; kit 2 has silicon at 5.2 clocks a read in all sizes,
 	// the core at 6 a read cache hit.  0: through E_S_START as before.
-	parameter bit          FAST_NSRD = 1
+	parameter bit          FAST_NSRD = 1,
+	// A MOVE16 source line that hits in a fresh DC2 lookup (cachable, not
+	// locked, cache on) goes from E_IDLE straight to E_S_RDW, E_S_START's
+	// copy and the stolen line read set up as it is scheduled, and E_S_RD2
+	// answers DC2 itself (E_S_NEXT's and E_S_DONE's work): 3 clocks less a
+	// MOVE16.  Not with an older store to the line in WB (hz: its write
+	// could land as the line is read) or a write to the set at this edge.
+	// Kit 2: silicon's MOVE16 costs 9.39 clocks to VRAM, the core's 15.
+	// 0: E_IDLE, E_S_START, E_S_RDW, E_S_RD2, E_S_NEXT, E_S_DONE as before.
+	parameter bit          FAST_M16RD = 1
 )
 (
 	input  logic        clk,
@@ -912,6 +921,10 @@ wire ns_rd = (PA_NS_MASK != 32'h0) && FAST_BUS && (m2.r.mem == M_LD) && !m2.spli
              !m2.r.lock && (m2.r.ack == 2'd0) && !m2.r.pastc &&
              ((m2.x.pa & PA_NS_MASK) == PA_NS_MATCH) &&
              !(m3.r.v && m3.r.mem != M_LD) && !(m4.r.v && m4.r.mem != M_LD);
+// FAST_M16RD: a MOVE16 source hit E_IDLE may send straight to E_S_RDW
+wire m16_hit = (m2.r.msz == SZ_Q) && (m2.r.mem == M_LD) && !m2.split && !m2.sfast &&
+               m2.x.ok && !m2.x.flt && m2.x.hit && !m2.x.cm[1] && !m2.r.lock && dc_en &&
+               !hz && !(dw && dw_set == m2.r.a[CSH:4]);
 // FAST_SSTART: a load E_S_START would only copy into E_S_ACT -- not a split
 // (its e_n and second part), not MOVE16 (its source-hit read), not the
 // PA_NS read (its own bus path), a lookup that is good (else E_S_XL), and
@@ -2021,6 +2034,25 @@ always_ff @(posedge clk) begin
 					st_set <= m2.r.a[CSH:4] + 1'd1;
 					e_st   <= E_SP_W;
 				end
+				else if (FAST_M16RD && m16_hit && !e_job) begin
+					// E_S_START's copy and its MOVE16 source-hit line read,
+					// now (a clock sooner than E_S_START would)
+					e_job  <= 1'b1;
+					e_part <= 1'b0;
+					e_va   <= m2.r.a;
+					e_x    <= m2.x;
+					e_acc  <= '0;
+					e_flt  <= 1'b0;
+					e_fromline <= 1'b0;
+					e_fillhit  <= 1'b0;
+					e_n    <= nbytes(m2.r.msz);
+					sp_dw  <= 1'b0;
+					sp_job <= 1'b0;
+					steal  <= 1'b1;
+					st_set <= m2.r.a[CSH:4];
+					f_way  <= m2.x.way;
+					e_st   <= E_S_RDW;
+				end
 				else if (FAST_SSTART && ss_fast) begin
 					// E_S_START's copy, now (the lookup cannot change at
 					// this edge: no line goes into its set, ss_fast)
@@ -2437,7 +2469,16 @@ always_ff @(posedge clk) begin
 		else begin
 			if (m2.r.msz == SZ_Q) mv_line <= dq_w;
 			else e_acc <= (e_acc << (8 * e_n)) | etk;
-			e_st <= E_S_NEXT;
+			if (FAST_M16RD && m2.r.msz == SZ_Q && !m2.split && !(pbe_r && pv_for == 2'd0)) begin
+				// a MOVE16 source line read: what E_S_NEXT and E_S_DONE
+				// would do, two clocks sooner (nothing for e_ldata)
+				m2.x       <= e_x;
+				e_job      <= 1'b0;
+				e_dc2_done <= 1'b1;
+				steal      <= 1'b0;
+				e_st       <= E_IDLE;
+			end
+			else e_st <= E_S_NEXT;
 		end
 		E_S_BUSD: begin
 			// the bus read finished
