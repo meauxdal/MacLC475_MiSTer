@@ -25,6 +25,12 @@ wire [31:0] vram_ddr_q;
 wire        vram_room;
 wire mem_ack = ram_ack || sdr_ack_w || vram_ddr_ack_w;
 wire [31:0] mem_rdata = sdr_ack_w ? sdr_rdata_w : mem_memsel == 2 ? vram_ddr_q : ram_rdata;
+`elsif VRAM_SDRAM
+// VRAM_SDRAM (with RAM_SDRAM): VRAM beats are the SDRAM bridge's, as on
+// the hardware (MacLC475.sv); vram_room is its wq_room (below)
+wire        vram_room;
+wire mem_ack = ram_ack || sdr_ack_w;
+wire [31:0] mem_rdata = sdr_ack_w ? sdr_rdata_w : ram_rdata;
 `else
 wire        vram_room = 1'b1;
 wire mem_ack = ram_ack || sdr_ack_w || (vram_req && vram_phase);
@@ -204,6 +210,8 @@ always @(posedge clk) if (nreset) begin
     if (vd_wait_rd) vd_busy_rd++;
     if (vd_wait_wr) vd_busy_wr++;
 end
+`elsif VRAM_SDRAM
+// the read cache and fast-hit port are wired with the bridge (RAM_SDRAM)
 `else
 assign vram_pev = 12'd0;
 assign vram_fast_hit  = 1'b0;
@@ -248,10 +256,32 @@ wire  [1:0] SDRAM_BA;
 wire        SDRAM_DQML, SDRAM_DQMH, SDRAM_nCS, SDRAM_nWE, SDRAM_nRAS, SDRAM_nCAS;
 wire        SDRAM_CKE, SDRAM_CLK;
 
+`ifdef VRAM_SDRAM
+// VRAM is SDRAM bytes 63-64 MB through RAM's own path, as MacLC475.sv
+// wires it: beats on the beat port, direct writes on the push port
+wire        mem_is_vram  = mem_memsel == 2;
+wire        sdr_cpu_req  = mem_req && (mem_memsel == 0 || mem_is_vram);
+wire [26:2] sdr_cpu_addr = mem_is_vram ? {7'h3F, mem_addr[19:2]} : mem_addr[26:2];
+wire        sdr_wp_valid = mem_wp_valid || mem_vram_wp;
+wire [26:2] sdr_wp_addr  = mem_vram_wp ? {7'h3F, mem_addr[19:2]} : mem_wp_addr[26:2];
+wire  [3:0] sdr_wp_be    = mem_vram_wp ? mem_be    : mem_wp_be;
+wire [31:0] sdr_wp_data  = mem_vram_wp ? mem_wdata : mem_wp_data;
+`else
+wire        sdr_cpu_req  = mem_req && mem_memsel == 0;
+wire [26:2] sdr_cpu_addr = mem_addr[26:2];
+wire        sdr_wp_valid = mem_wp_valid;
+wire [26:2] sdr_wp_addr  = mem_wp_addr[26:2];
+wire  [3:0] sdr_wp_be    = mem_wp_be;
+wire [31:0] sdr_wp_data  = mem_wp_data;
+`endif
+wire         sdr_rd_launch, sdr_rd_launch_pf, sdr_line_fill, sdr_pf_fill, sdr_pf_ok;
+wire [26:4]  sdr_rd_launch_tag, sdr_pf_tag;
+wire [127:0] sdr_pf_data;
+
 lc475_flp_sdram flp (
     .clk(clk), .init(sdr_init), .sdram_sz(16'h8003),
-    .cpu_req(mem_req && mem_memsel == 0), .cpu_we(mem_write),
-    .cpu_addr(mem_addr[26:2]), .cpu_be(mem_be), .cpu_wdata(mem_wdata),
+    .cpu_req(sdr_cpu_req), .cpu_we(mem_write),
+    .cpu_addr(sdr_cpu_addr), .cpu_be(mem_be), .cpu_wdata(mem_wdata),
     .cpu_ack(sdr_ack_w), .cpu_rdata(sdr_rdata_w),
     .dk_req(1'b0), .dk_we(1'b0), .dk_addr(24'd0), .dk_wdata(16'd0),
     .dk_rdata(), .dk_ack(),
@@ -268,10 +298,12 @@ sdram_beat32 #(.RAM_CLK_HZ(75_000_000), .PF_EN(1), .PF_TAG(7'h3F)) sdr (
     .busy(sdr_busy), .line_valid_o(ln_valid), .line_tag_o(ln_tag),
     .line_data_o(ln_data), .line_pending_o(sdr_line_pending),
     .line_pending_tag_o(ln_pending_tag),
-    .rd_launch_o(), .rd_launch_tag_o(), .rd_launch_pf_o(), .line_fill_o(),
-    .pf_fill_o(), .pf_ok_o(), .pf_tag_o(), .pf_data_o(),
-    .wp_valid(mem_wp_valid), .wp_addr(mem_wp_addr[26:2]), .wp_be(mem_wp_be),
-    .wp_data(mem_wp_data), .wq_room(wq_room_w),
+    .rd_launch_o(sdr_rd_launch), .rd_launch_tag_o(sdr_rd_launch_tag),
+    .rd_launch_pf_o(sdr_rd_launch_pf), .line_fill_o(sdr_line_fill),
+    .pf_fill_o(sdr_pf_fill), .pf_ok_o(sdr_pf_ok), .pf_tag_o(sdr_pf_tag),
+    .pf_data_o(sdr_pf_data),
+    .wp_valid(sdr_wp_valid), .wp_addr(sdr_wp_addr), .wp_be(sdr_wp_be),
+    .wp_data(sdr_wp_data), .wq_room(wq_room_w),
     .sc_req(sc_req), .sc_addr(sc_addr), .sc_urgent(sc_urgent), .sc_take(sc_take),
     .sc_wvalid(sc_wvalid), .sc_widx(sc_widx), .sc_wdata(sc_wdata), .sc_done(sc_done),
     .SDRAM_DQ(SDRAM_DQ), .SDRAM_A(SDRAM_A), .SDRAM_DQML(SDRAM_DQML),
@@ -280,6 +312,41 @@ sdram_beat32 #(.RAM_CLK_HZ(75_000_000), .PF_EN(1), .PF_TAG(7'h3F)) sdr (
     .SDRAM_CKE(SDRAM_CKE), .SDRAM_CLK(SDRAM_CLK)
 );
 assign ln_pending = sdr_line_pending;
+
+`ifdef VRAM_SDRAM
+// the VRAM read cache and fast-hit port, as in MacLC475.sv
+assign vram_room = wq_room_w;
+wire vram_wr_now = mem_vram_wp || (mem_req && mem_is_vram && mem_write);
+wire        vrc_hit, vrc_filled;
+wire [31:0] vrc_data;
+vram_rcache #(.VRAM_TAG(7'h3F)) vrc (
+    .clk(clk), .reset(sdr_init),
+    .launch(sdr_rd_launch), .launch_tag(sdr_rd_launch_tag), .launch_pf(sdr_rd_launch_pf),
+    .fill(sdr_line_fill), .fill_tag(ln_tag), .fill_data(ln_data),
+    .pf(sdr_pf_fill), .pf_ok(sdr_pf_ok), .pf_tag(sdr_pf_tag), .pf_data(sdr_pf_data),
+    .wr(vram_wr_now), .wr_addr(mem_addr[19:2]), .wr_be(mem_be), .wr_data(mem_wdata),
+    .rd_addr(vram_fast_addr[19:2]), .hit(vrc_hit), .rd_data(vrc_data), .filled(vrc_filled)
+);
+wire vbl_hit = ln_valid && (ln_tag == {7'h3F, vram_fast_addr[19:4]});
+assign vram_fast_hit  = (vrc_hit || vbl_hit) &&
+                        !(vram_wr_now && (mem_addr[19:2] == vram_fast_addr[19:2]));
+assign vram_fast_data = vrc_hit ? vrc_data :
+                        (vram_fast_addr[3:2] == 2'd0) ? ln_data[127:96] :
+                        (vram_fast_addr[3:2] == 2'd1) ? ln_data[95:64]  :
+                        (vram_fast_addr[3:2] == 2'd2) ? ln_data[63:32]  :
+                                                        ln_data[31:0];
+// +TRACE_VRC: the read cache's events through the profile's trace window
+always @(posedge clk)
+    if ($test$plusargs("TRACE_VRC") && $test$plusargs("TRACE_VRAM_RD") && profile_active &&
+        profile_cycles >= trace_from && profile_cycles < trace_from + trace_len &&
+        (sdr_rd_launch || sdr_line_fill || sdr_pf_fill || vram_fast_take || (mem_req && mem_is_vram)))
+        $display("TRACEV %0d launch=%b/%h pf=%b fill=%b pffill=%b ok=%b/%h take=%b hit=%b/%b mreq=%b fa=%h",
+                 profile_cycles, sdr_rd_launch, sdr_rd_launch_tag, sdr_rd_launch_pf, sdr_line_fill,
+                 sdr_pf_fill, sdr_pf_ok, sdr_pf_tag, vram_fast_take, vrc_hit, vbl_hit,
+                 mem_req && mem_is_vram, {vram_fast_addr, 2'b00});
+assign vram_pev = {2'd0, sdr_pf_fill && sdr_pf_ok && (sdr_pf_tag[26:20] == 7'h3F), 7'd0,
+                   sdr_rd_launch && (sdr_rd_launch_tag[26:20] == 7'h3F), vram_fast_take};
+`endif
 
 // +SCAN=n: the hardware's VRAM_SDRAM scanout (rtl/vram_scan.sv) on the
 // bridge's scanout port, n visible bytes a line (640: 640x480 at 8 bpp),
@@ -355,6 +422,9 @@ function automatic [15:0] sd_read_word(input [26:1] w);
     integer b;
     b = {w, 1'b0};
     if (b < 4194304) return {ram[b], ram[b+1]};
+`ifdef VRAM_SDRAM
+    if (w[26:16] == {7'h3F, 4'h0}) return {vram[16'(b)], vram[16'(b+1)]};
+`endif
     return sd_hi.exists(w) ? sd_hi[w] : 16'h0000;
 endfunction
 
@@ -412,6 +482,12 @@ always @(posedge SDRAM_CLK) begin : sd_chip
                     if (!SDRAM_DQMH) ram[b]   = SDRAM_DQ[15:8];
                     if (!SDRAM_DQML) ram[b+1] = SDRAM_DQ[7:0];
                 end
+`ifdef VRAM_SDRAM
+                else if (w[26:16] == {7'h3F, 4'h0}) begin
+                    if (!SDRAM_DQMH) vram[16'(b)]   = SDRAM_DQ[15:8];
+                    if (!SDRAM_DQML) vram[16'(b+1)] = SDRAM_DQ[7:0];
+                end
+`endif
                 else begin
                     old = sd_read_word(w);
                     sd_hi[w] = {SDRAM_DQMH ? old[15:8] : SDRAM_DQ[15:8],

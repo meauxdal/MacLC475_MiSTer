@@ -5,8 +5,8 @@ mkdir -p local/tests
 sources=$(sed -n 's/.*-name \(SYSTEMVERILOG\|VERILOG\)_FILE .*"\([^"]*\)".*/rtl\/ap68040_faster\/rtl\/\2/p' rtl/ap68040_faster/rtl/ap68040.qip)
 case "${1:-lint}" in
     lint|machine-lint|profile-lint|mmu-lint) mode="--lint-only" ;;
-    smoke|lc040|machine|machine-ddr3|profile|profile-ddr3|profile-sdram|mmu) mode="--binary --timing -j ${JOBS:-2}" ;;
-    *) echo "Usage: $0 [lint|smoke|lc040|machine|machine-ddr3|machine-lint|profile|profile-ddr3|profile-sdram|profile-lint|mmu|mmu-lint]" >&2; exit 1 ;;
+    smoke|lc040|machine|machine-ddr3|profile|profile-ddr3|profile-sdram|profile-vsdram|mmu) mode="--binary --timing -j ${JOBS:-2}" ;;
+    *) echo "Usage: $0 [lint|smoke|lc040|machine|machine-ddr3|machine-lint|profile|profile-ddr3|profile-sdram|profile-vsdram|profile-lint|mmu|mmu-lint]" >&2; exit 1 ;;
 esac
 top=tb_cpu040
 bench=tests/tb_cpu040.sv
@@ -18,7 +18,7 @@ fi
 if [ "${1:-lint}" = machine ] || [ "${1:-lint}" = machine-lint ] ||
    [ "${1:-lint}" = profile ] || [ "${1:-lint}" = profile-lint ] ||
    [ "${1:-lint}" = profile-ddr3 ] || [ "${1:-lint}" = machine-ddr3 ] ||
-   [ "${1:-lint}" = profile-sdram ]; then
+   [ "${1:-lint}" = profile-sdram ] || [ "${1:-lint}" = profile-vsdram ]; then
     top=tb_cpu040_machine
     bench=tests/tb_cpu040_machine.sv
     sources="$sources $(sed -n 's/^set_global_assignment -name \(SYSTEMVERILOG\|VERILOG\)_FILE \(rtl\/[^ ]*\)$/\2/p' files.qip | sed '/\/pll/d; /\/cpu040.sv/d; /\/bus040.sv/d; /\/wombat_store_buffer.sv/d; /\/perf_counters.sv/d') tests/support/altsyncram_stub.v"
@@ -34,6 +34,13 @@ fi
 if [ "${1:-lint}" = profile-sdram ]; then
     defs="$defs -DRAM_SDRAM"
     obj="${obj}_sdram"
+    sources="$sources rtl/lc475_flp_sdram.v tests/support/altddio_out_stub.v"
+fi
+# profile-vsdram: the same, with VRAM in the SDRAM as well (the hardware's
+# VRAM_SDRAM: rtl/vram_rcache.sv, fast hits from the bridge's line)
+if [ "${1:-lint}" = profile-vsdram ]; then
+    defs="$defs -DRAM_SDRAM -DVRAM_SDRAM"
+    obj="${obj}_vsdram"
     sources="$sources rtl/lc475_flp_sdram.v tests/support/altddio_out_stub.v"
 fi
 verilator $mode --timing -Wno-fatal --top-module "$top" $defs \
@@ -69,6 +76,10 @@ if [ "${1:-lint}" != lint ]; then
     if [ "${1:-lint}" = profile-sdram ]; then
         run_arg="+PROFILE ${PROFILE_ARGS:-}"
         run_log=local/tests/cpu040-profile-sdram-run.log
+    fi
+    if [ "${1:-lint}" = profile-vsdram ]; then
+        run_arg="+PROFILE ${PROFILE_ARGS:-}"
+        run_log=local/tests/cpu040-profile-vsdram-run.log
     fi
     "$obj/V$top" $run_arg >"$run_log" 2>&1 || {
         tail -n 30 "$run_log"; exit 1;

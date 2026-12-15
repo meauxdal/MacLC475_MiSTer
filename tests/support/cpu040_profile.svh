@@ -137,6 +137,11 @@ always @(posedge clk) begin
     end
 end
 
+integer vrd_unroll = 1, vrd_op = 'h2018;
+initial begin
+    void'($value$plusargs("VRD_UNROLL=%d", vrd_unroll));
+    void'($value$plusargs("VRD_OP=%h", vrd_op));
+end
 task automatic profile_loop(input integer which);
     integer loop_pc;
     // cases 11-26: RAM in copyback mode (DTT0 over the low 16 MB, as Mac OS
@@ -192,7 +197,12 @@ task automatic profile_loop(input integer which);
         end
         2,3: begin
             profile_name[which] = which == 2 ? "RAM sequential read" : "VRAM sequential read";
-            emit16('h2018); // MOVE.L (A0)+,D0
+            if (which == 3)
+                // +VRD_UNROLL=n reads n times a pass, as the kit's rows run
+                // them back to back; +VRD_OP=h the opcode (3018 .W, 1018 .B)
+                repeat (vrd_unroll) emit16(16'(vrd_op));
+            else
+                emit16('h2018); // MOVE.L (A0)+,D0
         end
         4: begin
             profile_name[which] = "VRAM sequential write";
@@ -397,6 +407,8 @@ task automatic run_profile;
         $display("PROFILE: %s, 25 MHz, retained RAM/ROM, modeled RAM/ROM reply delay=%0d; production VRAM port timing",
 `ifdef VRAM_DDR3
                  $sformatf("DDR3 VRAM rd_lat=%0d line=%0d stride=%0d", ddr_rd_lat, line_clks, vid_stride_bytes),
+`elsif VRAM_SDRAM
+                 "SDRAM VRAM (tag 3F, vram_rcache)",
 `else
                  "BRAM VRAM",
 `endif
@@ -495,13 +507,16 @@ task automatic run_profile;
             if (k >= 3 && k <= 10) begin : beat_check
                 // a MOVE16 moves a line: four beats each way
                 integer per;
-                per = k >= 9 ? 4 : 1;
+                per = k >= 9 ? 4 : k == 3 ? vrd_unroll : 1;
                 // a store from the untimed first iteration can reach the
                 // bus inside the window: one extra write beat; the run's
                 // exact total is checked at the end.  A read behind the
-                // loop's last DBRA can reach the bus and be discarded
+                // loop's last DBRA can reach the bus and be discarded.
+                // With VRAM in SDRAM (fast hits a few clocks long) the
+                // first timed read can be on the bus before the window
+                // opens: one beat fewer
                 if ((k == 4 || k == 10 ? profile_beats[3]-first_beats[3] != 0 :
-                     (profile_beats[3]-first_beats[3] < 255*per ||
+                     (profile_beats[3]-first_beats[3] < 255*per - 1 ||
                       profile_beats[3]-first_beats[3] > 256*per)) ||
                     (k == 3 ? profile_beats[4]-first_beats[4] != 0 :
                      (profile_beats[4]-first_beats[4] < 255*per ||
