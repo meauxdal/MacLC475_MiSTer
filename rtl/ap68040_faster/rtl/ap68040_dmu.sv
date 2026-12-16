@@ -220,7 +220,16 @@ module ap68040_dmu
 	// instead the last good lookup it made before the steal (m16s), kept
 	// while nothing could change it, and leaves DC1 at once: 1 clock less a
 	// MOVE16.  0: the store waits for a fresh lookup, as before.
-	parameter bit          FAST_M16ST = 1
+	parameter bit          FAST_M16ST = 1,
+	// A copyback store that misses in the set an answered access's fill is
+	// still filling (EARLY_LD, the victim's steps done) goes on to DC2
+	// instead of waiting in DC1 for the install: the install adds only the
+	// fill's line, so a miss of another line stays a miss, and its allocate
+	// starts from E_IDLE at the install (or after the read's victim push).
+	// A copy whose source and destination lie a multiple of 1 Kbyte apart
+	// met this wait on every line.  A lookup that hits, or misses the fill's
+	// own line, waits as before.  0: every lookup of that set waits.
+	parameter bit          SAME_SET_ST = 1
 )
 (
 	input  logic        clk,
@@ -562,6 +571,12 @@ logic [CTW-1:0] tq_a [4];
 // bypass's compare and multiplexer stay off DC1's hit
 logic [CTW-1:0] tq_r [4];
 logic        m1_stale;          // DC1's lookup is not to be used (below)
+// SAME_SET_ST: DC1's lookup is stale only because an early fill (victim
+// steps done) is to install in its set: good otherwise (m1_fso); the last
+// clock's such lookup was a store's usable copyback miss of another line
+// (ss_q, registered: the tag compare stays off DC1's hold); DC2's store
+// came so, and that fill's install leaves its miss as it is (m2_ssm)
+logic        m1_fso, ss_q, m2_ssm;
 logic [CTW-1:0] tq_b [4];
 logic        tw_b;
 logic [CSB-1:0] tset_b;
@@ -942,7 +957,7 @@ wire m16_hit = (m2.r.msz == SZ_Q) && (m2.r.mem == M_LD) && !m2.split && !m2.sfas
 // older instructions anyway, retrying through E_IDLE (and its perf strobe).
 wire ss_fast = (m2.r.mem == M_LD || (FAST_STDONE && m2.r.mem == M_ST) || (FAST_RMW && m2.r.mem == M_RMW)) && !m2.split && !m2.sfast && (m2.r.msz != SZ_Q) && !ns_rd && m2.x.ok &&
                !m2.x.cm[1] && !m2.r.lock && (m2.r.ack == 2'd0) &&
-               !(dw && dw_src != 2'd0 && dw_set == m2.r.a[CSH:4]);
+               !(dw && dw_src != 2'd0 && dw_set == m2.r.a[CSH:4] && !(m2_ssm && dw_src == 2'd1));
 // the fast load (never split) waits only for a store whose bytes it reads:
 // a plain store within one line is compared by bytes, anything else (a
 // locked RMW, split, MOVE16) by the line.  (An unlocked RMW writes in WB as
@@ -1508,7 +1523,12 @@ wire lb_adv1 = LB_LD && e_early && lb_ok && m1.v && m1.mem == M_LD && m1.msz != 
 wire   dm_h1e   = sn_frz || steal || steal_q ||
                   (e_st != E_IDLE && e_st != E_W_START &&
                    e_st != E_W_PART && e_st != E_W_DONE && !e_busq);
-assign dm_hold1 = m1_go2 || (m1.v && m1_stale && !lb_adv1 && !m16s_ok) ||
+// SAME_SET_ST: a store whose lookup is stale only for an early fill's set
+// and was a copyback miss of another line goes on to DC2 (both flags
+// registered; not in the clock after an install, e_ig, whose valid bits
+// are new and tags old)
+wire ss_rel = SAME_SET_ST && ss_q && m1_fso && (e_ig == 2'd0);
+assign dm_hold1 = m1_go2 || (m1.v && m1_stale && !lb_adv1 && !m16s_ok && !ss_rel) ||
                   ((m1.v || !FREE_DC1) && dm_h1e && !m16s_ok);
 
 // the table walk's descriptor line in the cache: the hit and its way, from
@@ -1637,7 +1657,7 @@ always_ff @(posedge clk) begin
 		sp_job <= 1'b0;
 		wfs_p1 <= 1'b0;
 		e_job <= 1'b0;
-		m1_stale <= 1'b0;
+		m1_stale <= 1'b0; m1_fso <= 1'b0; ss_q <= 1'b0; m2_ssm <= 1'b0;
 		sn_ph <= SN_IDLE; sn_src <= '0; sn_way <= '0; bo_cancel <= 1'b0;
 		bo_ingnt <= 1'b0; sn_pvm <= 1'b0; sn_bom <= 1'b0;
 		sn_look <= 1'b0; sn_hit <= 1'b0; sn_dirty <= 1'b0;
@@ -1674,6 +1694,8 @@ always_ff @(posedge clk) begin
 			m1_aset    <= tc_p ? dm_va[16:13] : dm_va[15:12];
 			m1_stale   <= (dw && dw_src != 2'd0 && dw_set == dm_va[CSH:4]) || !e_quiet ||
 			              (e_fset && (dm_va[CSH:4] == f_set || CSB'(dm_va[CSH:4] + 1'd1) == f_set));
+			m1_fso     <= SAME_SET_ST && e_early && e_busq && !sn_rset &&
+			              !(dw && dw_src != 2'd0 && dw_set == dm_va[CSH:4]);
 		end
 		else begin
 			if (adv_dc1) m1.v <= 1'b0;
@@ -1689,7 +1711,19 @@ always_ff @(posedge clk) begin
 			// clock (la_alt): a clock with the engine quiet and no write to
 			// that set makes the lookup good again from the next one
 			else if (!steal && !sn_rset) m1_stale <= 1'b0;
+			m1_fso <= SAME_SET_ST && e_early && e_busq && !sn_rset &&
+			          !(dw && dw_src != 2'd0 && dw_set == m1_se);
 		end
+		// SAME_SET_ST: this clock's lookup (m1_fso, not just after an
+		// install) a store's copyback miss, not of the line being filled.
+		// A hit waits as before; so does a miss of the fill's own line.
+		if (adv_ag || adv_dc1) ss_q <= 1'b0;
+		else ss_q <= SAME_SET_ST && m1_fso && (e_ig == 2'd0) && m1.v && (m1.mem == M_ST) &&
+		             (m1.msz != SZ_Q) && !m1_split && !m1_n && !m1.lock && !m1.pastc &&
+		             !m1.noalloc && (m1.ack == 2'd0) && dc_en && x_dc1.ok && !x_dc1.flt &&
+		             !x_dc1.walk && (x_dc1.cm == 2'b01) && !x_dc1.hit &&
+		             !(m1.a[CSH:4] == f_set && x_dc1.pa[31:CSH+1] == f_tag);
+		if (adv_dc1) m2_ssm <= m1.v && m1_stale && ss_rel;
 
 		// DC1's second lookup
 		if (adv_ag || adv_dc1) begin
@@ -1766,7 +1800,10 @@ always_ff @(posedge clk) begin
 			// makes its own (E_S_XL), not a second fill of a line now there
 			// (EARLY_LD lets lookups run while a fill finishes).  Not an
 			// access whose own job runs or ran: the job keeps its result.
-			if (dw && dw_src != 2'd0 && dw_set == m2.r.a[CSH:4] && !adv_dc2 && !e_job && !e_dc2_done)
+			// (SAME_SET_ST: not the install of the fill whose set its miss
+			// was looked up in, the line another: a miss it stays)
+			if (dw && dw_src != 2'd0 && dw_set == m2.r.a[CSH:4] && !adv_dc2 && !e_job && !e_dc2_done &&
+			    !(m2_ssm && dw_src == 2'd1))
 				m2.x.ok <= 1'b0;
 			// (a second-lookup load's copy takes no merges for its second
 			// line, and one for its first would spoil that half)

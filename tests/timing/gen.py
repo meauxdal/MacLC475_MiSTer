@@ -469,6 +469,14 @@ def build(mode):
         test("line filling: miss, MOVE.L D1,%d(A1), MOVE.L %d(A1),D2, checked" % (d, d), 64, -1,
              st_set, body, suite=5)
     for d in (4, 8, 12): stld(d)
+    # the sort setup's 8 KB copy alone, timed (source and destination 16 KB
+    # apart: every store is in the set its read fill is filling, SAME_SET_ST)
+    cpy_set = lambda: emit(0x41F9, *ab(0x78000), 0x43F9, *ab(0x7C000), 0x323C, 0x07FF)
+    test("copy 8K: MOVE.L (A0)+,(A1)+ / DBRA", 2048, -1, cpy_set, lambda: emit(0x22D8, 0x51C9, 0xFFFC), suite=5)
+    # ... with the cache first full of dirty lines ($7D000-$7DFFF written), as
+    # the kit's warm sort turn leaves it before its copy
+    cpy_dset = lambda: (emit(0x41F9, *ab(0x7D000), 0x323C, 0x03FF, 0x20C1, 0x51C9, 0xFFFC), cpy_set())
+    test("copy 8K after a dirty 4K: MOVE.L (A0)+,(A1)+ / DBRA", 2048, -1, cpy_dset, lambda: emit(0x22D8, 0x51C9, 0xFFFC), suite=5)
     # The sixth set, hardware only: the machine's memories and devices
     # (addresses from the bench at run time, through the HW_SLOT_ slots).
     # VRAM: a stretch below the bench's text, rewritten every turn.

@@ -1086,6 +1086,13 @@ LC 475's RAM timing; the estimate noted above is 10 (4-2-2-2).
 - **Board (A90 vs A88):** Norton Video .945 -> .949 (Rects .829 -> .834, CBits S/A .995 -> 1.01, CBits S/M .789 -> .796), CPU unchanged at .900; Speedometer Graphics .889 -> .890, Mono 7.349 -> 7.334 s.
 - **Looked at, not kept:** LOOP_PRED=1 (about +427 ALMs, sort partition 1.5% slower, cannot help the unrolled kit rows); the A89 counter trial (a counter crossing the threshold jumps to the far end: neutral on the board, patch in local/patches/A89-bht-counter-farend.patch); DBcc through the history table (DBRA fall-out 5.00, below silicon's 5.56).
 
+## 37. A store that misses in the set a fill is filling goes on (SAME_SET_ST, 2026-12-16)
+
+- **Why:** DC1 treats a lookup of the set an early fill (EARLY_LD) is installing in as stale, so a store to that set waited in DC1 for the whole fill, then the install clock, a quiet re-read, DC1 -> DC2 and E_IDLE: 5 idle bus clocks before its write-allocate. A `MOVE.L (A0)+,(A1)+` copy whose source and destination lie a multiple of 1 KB apart (the kit's sort setup: $78000 -> $7C000) met it on every line. Kit 2's miss rows add up to the copy's cost a line on silicon (12.68 + 17.48 + 3 x 5.06 = 45.4) but not on the core (47.9 summed, 54 measured).
+- **Change:** a copyback store miss of another line than the fill's (a stale miss stays a miss: the install adds only the fill's line) goes on to DC2; that fill's install doesn't spend its lookup, and E_IDLE's FAST_STMISS picks the victim from the live valid bits. A hit, a miss of the fill's own line, and the clock after an install still wait; a victim restore after TCI or a bus error still spends the lookup. Only registered terms reach `dm_hold1`. About 15-20 ALMs.
+- **Sim (+SB=1 +WAITS=2 +BWAITS=1):** copy rows (tests/timing set 5, new) 25,029 -> 23,826 and, after a dirty 4K, 27,728 -> 26,708; a read-then-allocate line 54 -> 51 clocks (R 13, idle 2, A 13, idle 1, P 13, idle 9). The 2 idle clocks left are FAST_STMISS's own request latency; an allocate requested at the fill's last TA would take them (30-50 ALMs, not done). Kit miss rows (profile-sdram 19-26) unchanged. Timing sets 1-5 in four bus configurations, smoke, mmu, machine, lc040, profile-sdram and 2,300 memsweep runs pass.
+- **Watch:** DC1 paths in the timing report (`ss_q` is fed from the hit and the translated address). The TCI/bus-error restore path is not exercised by any test.
+
 ## Considered, not done: the decoded shadow path (both Bcc paths decoded)
 
 - **Documented:** MC68040UM 1.x, 10.5: the 68040 fetches and decodes both
