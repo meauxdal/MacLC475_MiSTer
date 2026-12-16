@@ -1,7 +1,7 @@
 # Random memory-operand programs for cpu040, with the memory image they must
 # leave behind.  The program is checked by its result, not by its timing:
 #
-#   python3 gen.py <seed> <wt|cb|mm> <ops>   ->  prog.hex, exp.hex
+#   python3 gen.py <seed> <wt|cb|mm> <ops> [m16] [irq]   ->  prog.hex, exp.hex
 #
 # wt: translation off, write-through.  cb: DTT0 makes $00xxxxxx copyback.
 # mm: the MMU on with 4 KB pages (an identity map; the test region's pages
@@ -15,10 +15,21 @@
 # Multiplies, divides, shifts, SWAP, EXT and calls and returns through the
 # stack are mixed in: the instructions the core paces to the MC68040's
 # documented clocks.
+# m16: MOVE16 (A4)+,(A5)+ line copies are mixed in, one to three in a row,
+# their source and destination lines from the same hot lines (so a source
+# was often just written, or is the line the last copy wrote), the
+# destination noncachable at times.  irq: the program runs at interrupt
+# mask 0 and has a level 2 handler (the bench raises it at random, +IRQ=n)
+# that saves A4/A5 on the stack, copies one line to another with MOVE16 (both
+# lines in the stack's cache set, the copy the same however often it runs)
+# and returns with RTE; the bench then leaves the stack's last 256 bytes
+# out of the comparison.  Without either the programs are as before.
 # The model below is the 68040's: big-endian bytes, nothing else.
 import random, sys
 
 seed = int(sys.argv[1]); mode = sys.argv[2]; nops = int(sys.argv[3])
+m16 = "m16" in sys.argv[4:]
+irq = "irq" in sys.argv[4:]
 rnd = random.Random(seed * 4 + ["wt", "cb", "mm"].index(mode))
 MEMLONGS = 1 << 17
 MARK = 0x50000000
@@ -134,9 +145,36 @@ def arith():
     else:
         return arith()
 
+def move16():
+    """MOVEA.L #src,A4 / MOVEA.L #dst,A5 / MOVE16 (A4)+,(A5)+ x1-3"""
+    # (a line in the stack's cache set at times: the stack's lines are
+    # dirty, PEA / RTS and BSR use them)
+    stk = lambda: 0x20000 + 0x800 * rnd.randrange(16) + ((SP - 16) & 0x7F0)
+    src = stk() if rnd.random() < 0.2 else rnd.choice(HOT[0]) & ~15
+    if rnd.random() < 0.2:
+        # noncachable (DTT1), or through the frame buffer window (PA_NS,
+        # $F9000000-$F91FFFFF: the early MOVE16 store's other case).  The
+        # bench aliases that window onto its RAM, so its lines are kept
+        # apart ($38000-$3FFFF), read by nothing else: the processor cannot
+        # know of the alias, and need not order the window against an
+        # access to the same RAM by another address
+        if rnd.random() < 0.5:
+            dst = 0x01000000 | (rnd.choice(HOT[1]) & ~15)
+        else:
+            dst = 0xF9000000 | (0x38000 + 16 * rnd.randrange(0x7F0))
+        dva = dst; dst &= 0x7FFFF
+    else:
+        dst = stk() if rnd.random() < 0.2 else rnd.choice(HOT[0]) & ~15; dva = dst
+    emit(0x287C, src >> 16, src & 0xFFFF, 0x2A7C, dva >> 16, dva & 0xFFFF)
+    for _ in range(rnd.randrange(1, 4)):
+        emit(0xF624, 0xD000)
+        mod[dst:dst + 16] = mod[src:src + 16]
+        src += 16; dst += 16
+
 SP = 0x7F800
 def op():
     """emit one operation, apply it to the model; returns its words (already emitted)"""
+    if m16 and rnd.random() < 0.12: return move16()
     if rnd.random() < 0.15: return arith()
     k = rnd.random(); n = rnd.choice([1, 2, 4, 4]); r = rnd.randrange(6)
     if k < 0.30:                                    # MOVE.s Dr,(d16,Aa)
@@ -183,7 +221,17 @@ if mode == "mm":
         put32((P0 if pg < 64 else P1) + 4 * (pg & 63), (pg << 12) | (cm << 5) | 0x19)
     emit(0x203C, ROOT >> 16, ROOT & 0xFFFF, 0x4E7B, 0x0806, 0x4E7B, 0x0807)   # URP, SRP
     emit(0x203C, 0x0000, 0x8000, 0x4E7B, 0x0003)                             # TC: enable, 4 KB
-emit(0x203C, 0x0100, 0xC060, 0x4E7B, 0x0007)        # DTT1: $01xxxxxx noncachable
+# DTT1: $01xxxxxx noncachable (and $09, $11, ... $F9: the frame buffer window)
+emit(0x203C, 0x01F8, 0xC060, 0x4E7B, 0x0007)
+IRQ_SRC, IRQ_DST = 0x28FF0, 0x297F0                 # the handler's lines (set of SP - 16)
+if irq:
+    put32(0x68, 0x800)                              # level 2 autovector
+    h = [0x2F0C, 0x2F0D,                            # MOVE.L A4,-(A7) / MOVE.L A5,-(A7)
+         0x287C, IRQ_SRC >> 16, IRQ_SRC & 0xFFFF,   # MOVEA.L #src,A4
+         0x2A7C, IRQ_DST >> 16, IRQ_DST & 0xFFFF,   # MOVEA.L #dst,A5
+         0xF624, 0xD000,                            # MOVE16 (A4)+,(A5)+
+         0x2A5F, 0x285F, 0x4E73]                    # MOVEA.L (A7)+,A5 / (A7)+,A4 / RTE
+    for j, w in enumerate(h): put16(0x800 + 2 * j, w)
 emit(0x203C, 0x8000, 0x8000, 0x4E7B, 0x0002)        # CACR: both caches on
 for i, b in enumerate(BASE): emit(0x41F9 | (i << 9), b >> 16, b & 0xFFFF)
 for r in range(6):
@@ -192,6 +240,9 @@ for r in range(6):
 # the regions start with random contents (part of the image)
 for lo in (0x20000, 0x30000):
     for a in range(lo, lo + 0x8000): mem[a] = rnd.getrandbits(8)
+if irq:
+    for j in range(16): mem[IRQ_SRC + j] = mem[IRQ_DST + j] = rnd.getrandbits(8)
+    emit(0x46FC, 0x2000)                            # MOVE #$2000,SR: interrupts on
 mod = bytearray(mem)
 
 i = 0

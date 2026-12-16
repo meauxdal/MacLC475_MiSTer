@@ -3,7 +3,7 @@
 #
 #   sh tests/memsweep/run.sh [first seed] [last seed]      (from WSL; default 1 20)
 #
-# OPS=n (default 1500) operations a program.  Each seed runs in three
+# OPS=n (default 1500) operations a program; M16=1 mixes in MOVE16 line copies; IRQ=n raises level 2 interrupts at random, about every n/2 clocks.  Each seed runs in three
 # modes (write-through, copyback, paged MMU), with the store buffer on and off and a
 # bus speed taken from the seed.  A line per run goes to local/tests/memsweep/
 # results.txt as it ends; the exit status is the number of failures.
@@ -23,7 +23,7 @@ cd "$out"
 fails=0
 for seed in $(seq "${1:-1}" "${2:-20}"); do
     for mode in wt cb mm; do
-        python3 ../../../tests/memsweep/gen.py "$seed" "$mode" "${OPS:-1500}" > gen.log || exit 98
+        python3 ../../../tests/memsweep/gen.py "$seed" "$mode" "${OPS:-1500}" ${M16:+m16} ${IRQ:+irq} > gen.log || exit 98
         case $((seed % 4)) in
             0) bus="+WAITS=0 +BWAITS=0" ;;
             1) bus="+WAITS=2 +BWAITS=1" ;;
@@ -31,7 +31,7 @@ for seed in $(seq "${1:-1}" "${2:-20}"); do
             3) bus="+WAITS=1 +JIT=2" ;;
         esac
         for sb in 1 0; do
-            ./obj/Vtb_memsweep +SB=$sb $bus > run.log 2>&1
+            ./obj/Vtb_memsweep +SB=$sb $bus ${IRQ:++IRQ=$IRQ} > run.log 2>&1
             res=$(grep -E "^(PASS|FAIL)" run.log | head -n 1)
             dmu=$(grep -c "FAIL: DMU" run.log)
             [ -n "$res" ] || res="FAIL no result"
