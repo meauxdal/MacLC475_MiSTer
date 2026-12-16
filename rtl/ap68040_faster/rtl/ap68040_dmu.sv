@@ -149,11 +149,13 @@ module ap68040_dmu
 	// read at once (MC68040UM 4.6.2) rather than two clocks later.  Kit 2:
 	// a victim push costs silicon about what a CPUSHA push does.
 	// 0: E_IDLE raises e_breq for the next clock, as before.
-	// Off: on hardware (A83) Speedometer's graphics tests crashed with
-	// Unimplemented Instruction at ROM 4080E71A, mid BSR.W, a return
-	// address or jump target off by 2, though every sim passed; A82 (the
-	// same build without it) clears Speedometer.
-	parameter bit          PRE_PUSH = 0,
+	// A83 (on) crashed in Speedometer's graphics tests: Unimplemented
+	// Instruction at ROM 4080E71A, mid BSR.W, a return address off by 2.
+	// On again on trial: that fits a lost half of a stack push across two
+	// lines, the store_holds race fixed for A87 (st_holds1), which a
+	// faster push could make likelier.  memsweep passes with it on and the
+	// fix in.  If it crashes again, turn it off.
+	parameter bit          PRE_PUSH = 1,
 	// CPUSH's scan pushes a dirty line from E_M_SCAN2 itself: the scan's
 	// stolen read already holds the set's data and tags, so the line goes
 	// to the push buffer there (E_PUSHV_W's work) and E_PUSHV and E_PUSHVW
