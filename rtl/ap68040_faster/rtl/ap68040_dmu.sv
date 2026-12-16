@@ -1180,13 +1180,20 @@ function automatic logic [1:0] victim(input logic [3:0] valid, input logic [1:0]
 	victim = v;
 endfunction
 
-// a line targeted by a store still in EX/WB is never evicted
+// a line targeted by a store still in EX/WB is never evicted -- either line
+// of a store across two: WB's two-part fast store (wb_fs) writes the second
+// (x1) a clock after the first (wfs_p1), as a fill started in E_IDLE beside
+// it reads its victim (that write would land in the line being replaced,
+// and the push buffer would take the line without it)
+function automatic logic st_holds1(input logic [CSB-1:0] set, input logic [1:0] way,
+                                   input mrec_t a);
+	st_holds1 = a.r.v && (a.r.mem == M_ST || a.r.mem == M_RMW) &&
+	            ((a.x.hit && a.x.pa[CSH:4] == set && a.x.way == way) ||
+	             (a.split && a.x1.hit && a.x1.pa[CSH:4] == set && a.x1.way == way));
+endfunction
 function automatic logic store_holds(input logic [CSB-1:0] set, input logic [1:0] way,
                                      input mrec_t a, input mrec_t b);
-	store_holds = (a.r.v && (a.r.mem == M_ST || a.r.mem == M_RMW) && a.x.hit &&
-	               a.x.pa[CSH:4] == set && a.x.way == way) ||
-	              (b.r.v && (b.r.mem == M_ST || b.r.mem == M_RMW) && b.x.hit &&
-	               b.x.pa[CSH:4] == set && b.x.way == way);
+	store_holds = st_holds1(set, way, a) || st_holds1(set, way, b);
 endfunction
 
 // SSW of an access error (MC68040UM figure 8-6): ATC (an ATC fault, clear
