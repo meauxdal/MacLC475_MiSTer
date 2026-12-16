@@ -114,7 +114,10 @@ localparam int CSH = CSB + 3;
 localparam int CTW = 28 - CSB;
 
 // fetch BTB: 2**BTB_AW entries indexed by PC[BTB_AW+1:2], tagged PC[31:BTB_AW+2]
-localparam int BTB_AW = 8;
+// (1024: 256 covered only 1 KB of code, and taken branches 1 KB apart
+// evicted each other; the four 512 x 54 arrays are three M10Ks
+// each, four more than at 256)
+localparam int BTB_AW = 10;
 localparam int BTB_TW = 30 - BTB_AW;
 
 localparam logic [7:0] EXC_IFS  = 8'd1;    // speculative fetch, bus error

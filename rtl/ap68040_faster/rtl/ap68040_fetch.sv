@@ -38,7 +38,7 @@
 // fetch; a fault on the lookahead after it is speculative, and the back   //
 // end refetches it on demand before it becomes an access error.           //
 //                                                                          //
-// Branch target buffer: 256 entries (BTB_AW) looked up with the F0       //
+// Branch target buffer: 1024 entries (BTB_AW) looked up with the F0      //
 // address; a hit (the long word holds the last word of a branch D1        //
 // predicted taken) ends the chunk at that word, flags it, and sends F0 to //
 // the target in F1 (one bubble): the entry's, or for a return the top of //
