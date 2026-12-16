@@ -1079,6 +1079,13 @@ LC 475's RAM timing; the estimate noted above is 10 (4-2-2-2).
   and set 5 timeouts, memsweep 28 of 48). The machine test caught none of the three. Not yet
   on the board.
 
+## 36. The fetch BTB: 256 entries to 1024 (A90, 2026-12-16)
+
+- **Why:** the fetch BTB (ap68040_fetch.sv, `BTB_AW` in ap68040_pkg.sv) was 256 entries direct-mapped and never resized with the history table (entry 34), so it covered 1 KB of code: taken branches 1 KB apart evicted each other, and each miss on a branch the decoder then guesses taken is a decoder redirect. In sim a 3 KB loop loses all 80 conflict redirects; the timing suite fits in 1 KB and does not change.
+- **Cost:** about +4 M10K (four 512 x 54 arrays at three M10Ks each, against two each at 128 deep), no ALMs: the target-word RAMs and MLAB valid bits are dead with BTIC=0. BTB_AW 9 would cost no M10K.
+- **Board (A90 vs A88):** Norton Video .945 -> .949 (Rects .829 -> .834, CBits S/A .995 -> 1.01, CBits S/M .789 -> .796), CPU unchanged at .900; Speedometer Graphics .889 -> .890, Mono 7.349 -> 7.334 s.
+- **Looked at, not kept:** LOOP_PRED=1 (about +427 ALMs, sort partition 1.5% slower, cannot help the unrolled kit rows); the A89 counter trial (a counter crossing the threshold jumps to the far end: neutral on the board, patch in local/patches/A89-bht-counter-farend.patch); DBcc through the history table (DBRA fall-out 5.00, below silicon's 5.56).
+
 ## Considered, not done: the decoded shadow path (both Bcc paths decoded)
 
 - **Documented:** MC68040UM 1.x, 10.5: the 68040 fetches and decodes both
