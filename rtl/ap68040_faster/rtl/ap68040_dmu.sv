@@ -229,7 +229,15 @@ module ap68040_dmu
 	// A copy whose source and destination lie a multiple of 1 Kbyte apart
 	// met this wait on every line.  A lookup that hits, or misses the fill's
 	// own line, waits as before.  0: every lookup of that set waits.
-	parameter bit          SAME_SET_ST = 1
+	parameter bit          SAME_SET_ST = 1,
+	// ... and that store's allocate is asked for at the fill's last TA,
+	// back to back (as PRE_PUSH's push), instead of from E_IDLE a clock
+	// after the install and then the BIU's request clock: 2 clocks less
+	// between the read fill and the allocate.  Only with no push waiting,
+	// nothing older than the store but loads, and the store's set the
+	// fill's (the valid bits read there, the install laid over them).
+	// E_IDLE takes the grant first.  0: the allocate starts from E_IDLE.
+	parameter bit          ALLOC_PRE = 1
 )
 (
 	input  logic        clk,
@@ -1424,11 +1432,16 @@ wire ans_now = FAST_ANS && ea_now && (e_st == E_BUS_W) && !sn_frz &&
 wire [31:0] ans_op = take({b_rdata, 96'd0}, {2'b00, e_va[1:0]}, e_n);
 // EARLY_ST: this clock's beat is the first of a store's own fill (the one
 // the store's address is in, which it needs none of: it takes only the
-// line), on the conditions FAST_STDONE answers it on at the last beat
+// line), on the conditions FAST_STDONE answers it on at the last beat.
+// ALLOC_PRE: also in the clock of the victim's last step (fv 3, not
+// frozen): the victim goes into the push buffer, its way invalid, at the
+// edge the store is answered (a hit in that way), as when the steps end a
+// clock sooner; the early allocate's steps start in E_IDLE, its TS clock.
 wire est_now = EARLY_ST && FAST_STDONE && FAST_STMISS && (e_st == E_BUS_W) &&
                b_rvalid && bo.line && bo.rd && e_ret == E_FILL_INS && !e_early && !e_kill &&
                m2.r.v && m2.r.mem == M_ST && m2.r.msz != SZ_Q && !m2.r.lock &&
-               e_sret == E_S_XL && !m2.split && fv == 2'd0 &&
+               e_sret == E_S_XL && !m2.split &&
+               (fv == 2'd0 || (ALLOC_PRE && fv == 2'd3 && !sn_frz)) &&
                !bo_err && !bo_tci && !b_rtci && !(pbe_r && pv_for == 2'd0) &&
                b_rbeat == bo_pa[3:2];
 // FAST_ANS: ... DC2 released in that clock, as a load's beat does (ans_now)
@@ -1461,6 +1474,28 @@ wire pp_pre  = pp_ok && (e_st == E_BUS_W) && bo_ingnt && bo.line && bo.rd &&
                (e_ret == E_FILL_INS) && e_early && (fv == 2'd0) && !bo_err && !bo_tci;
 wire pp_idle = pp_ok && (e_st == E_IDLE);
 wire pp_req  = pp_pre || pp_idle;
+// ALLOC_PRE: a SAME_SET_ST store's allocate, asked for from registers
+// only while the early fill whose set it misses in is on the bus (its last
+// TA goes to E_IDLE through the EARLY_LD install), where E_IDLE takes it
+// (ap_take) before anything else.  With no push (pv_v) and nothing older
+// than the store but loads in EX and WB (m3 and m4 can become only each
+// other or a bubble while DC2 holds the store), no other E_IDLE branch
+// comes before the store's: wb_slow, ex_wq, mt_v and the MOVE16 stores
+// cannot rise at that edge, nor e_exw or wfs_p1 (set in E_IDLE).  A kill
+// at that edge or in E_IDLE does not drop the granted fill: the job runs
+// killed (e_kill), as one killed on the bus does.  ap_tln: the way E_IDLE
+// will choose, from the set's valid bits with the install laid over them
+// (registered; the bits do not change while the fill is on the bus).
+logic       ap_q;                  // ap_pre was asked for last clock
+logic [1:0] ap_tln;
+wire ap_pre  = ALLOC_PRE && SAME_SET_ST && FAST_SSTART && FAST_STMISS && FAST_STDONE &&
+               (e_st == E_BUS_W) && bo_ingnt && bo.line && bo.rd &&
+               (e_ret == E_FILL_INS) && e_early && (fv == 2'd0) && !bo_err && !bo_tci &&
+               !pv_v && !e_exw && !bo_cancel && !sn_frz && !wfs_p1 && !mt_v &&
+               m2.r.v && m2_ssm && (m2.r.mem == M_ST) && m2.x.ok && !e_job && !e_dc2_done &&
+               dc_en && (m2.r.a[CSH:4] == f_set) &&
+               !(m3.r.v && m3.r.mem != M_LD) && !(m4.r.v && m4.r.mem != M_LD);
+wire ap_take = ap_q && b_gnt && (e_st == E_IDLE) && !sn_frz;
 logic [5:0] pe_vram;               // perf strobes, dbg_perf[10:5]
 logic [3:0] pe_mmu;                 // perf strobes, dbg_perf[14:11]
 always_comb begin
@@ -1499,6 +1534,18 @@ always_comb begin
 		b_breq.tm    = TM_PUSH;
 		b_breq.tln   = pv_tln;
 		b_wdata      = pv_line;
+	end
+	// ALLOC_PRE: the allocate as start_fill sets it up (a read: no data)
+	if (ap_pre) begin
+		b_req        = 1'b1;
+		b_breq       = '0;
+		b_breq.addr  = {m2.x.pa[31:CSH+1], m2.r.a[CSH:4], m2.r.a[3:2], 2'b00};
+		b_breq.siz   = SIZ_LINE;
+		b_breq.rd    = 1'b1;
+		b_breq.tt    = TT_NORMAL;
+		b_breq.tm    = m2.r.smode ? TM_SDATA : TM_UDATA;
+		b_breq.tln   = ap_tln;
+		b_breq.upa   = m2.x.upa;
 	end
 end
 
@@ -1625,7 +1672,7 @@ always_ff @(posedge clk) begin
 		e_dc2_done <= 1'b0; e_wst_done <= 1'b0; e_wq <= 1'b0; e_exw <= 1'b0;
 		e_ldata <= '0; e_flt <= 1'b0; e_faddr <= '0; e_fssw <= '0;
 		e_part <= 1'b0; e_x <= '0; e_va <= '0; e_n <= '0; e_acc <= '0; e_fromline <= 1'b0; e_fillhit <= 1'b0;
-		e_early <= 1'b0; e_ig <= 2'd0; lb_post <= 1'b0;
+		e_early <= 1'b0; e_ig <= 2'd0; lb_post <= 1'b0; ap_q <= 1'b0;
 		e_est <= 1'b0; e_estd <= 1'b0; bo_sm <= 16'd0;
 		e_breq <= 1'b0;
 		bo <= '0; bo_wd <= '0; bo_line <= '0; bo_err <= 1'b0; bo_rd <= '0;
@@ -1925,6 +1972,8 @@ always_ff @(posedge clk) begin
 		if (tw_busy) f_set <= tw_da[CSH:4];   // (lv_ra: the walk's set)
 
 		if (e_ig != 2'd0) e_ig <= e_ig - 2'd1;   // (EARLY_LD: set below at an install)
+		ap_q   <= ap_pre;
+		ap_tln <= victim(lve_q | (4'b0001 << f_way), rrc + 2'd1);   // (lv_ra: f_set)
 		lb_post <= 1'b0;                          // (LB_BEAT: set below at an install)
 		if (lb_post_ans) begin
 			e_ldata    <= take(bo_line, m2.r.a[3:0], nbytes(m2.r.msz));
@@ -1937,9 +1986,22 @@ always_ff @(posedge clk) begin
 		//--------------------------------------------------------------
 		// synthesis translate_off
 		// (PRE_PUSH: a grant in E_IDLE is pp_pre's, for the push taken there)
-		if (b_gnt && e_st == E_IDLE &&
+		if (b_gnt && e_st == E_IDLE && !ap_q &&
 		    (sn_frz || wfs_p1 || !pv_v || !FAST_PUSH || bo_cancel || e_exw)) begin
 			$display("FAIL: dmu: a grant in E_IDLE with no push to take it");
+			$finish;
+		end
+		// (ALLOC_PRE: ... or ap_pre's, for the allocate taken there, with
+		// nothing before it and the store's own branch the one E_IDLE would
+		// have taken, a kill aside)
+		if (b_gnt && e_st == E_IDLE && ap_q &&
+		    (sn_frz || wfs_p1 || pv_v || e_exw || (mt_v && !mt_done) || wb_slow ||
+		     (ex_wq && adv_ex) || m16_pre || m16_pre1 || m16_pre2 ||
+		     f_set != m2.r.a[CSH:4] || ap_tln != victim(lve_q, rrc) ||
+		     (m2.r.v && !kill_now && !((dc2_slow && !dm_s1) && ss_fast && !e_job &&
+		                               m2.r.mem == M_ST && m2.x.ok && !m2.x.flt &&
+		                               m2.x.cm == 2'b01 && !m2.x.hit && !m2.r.noalloc)))) begin
+			$display("FAIL: dmu: the early allocate's grant where E_IDLE would not take it");
 			$finish;
 		end
 		// synthesis translate_on
@@ -1991,6 +2053,34 @@ always_ff @(posedge clk) begin
 					end
 				end
 				else e_st <= E_PUSHV_B;
+			end
+			else if (ap_take) begin
+				// ALLOC_PRE: the store's allocate, which the BIU took at the
+				// fill's last TA: the FAST_SSTART / FAST_STMISS branch below,
+				// already granted.  Killed at that edge (m2 gone, its fields
+				// kept: DC1 could not advance into a held DC2) or now, the
+				// fill runs as a killed job's
+				e_kill <= !m2.r.v;
+				e_job  <= 1'b1;
+				e_part <= 1'b0;
+				e_va   <= m2.r.a;
+				e_x    <= m2.x;
+				e_acc  <= '0;
+				e_flt  <= 1'b0;
+				e_fromline <= 1'b0;
+				e_fillhit  <= 1'b0;
+				e_n    <= nbytes(m2.r.msz);
+				sp_dw  <= 1'b0;
+				sp_job <= 1'b0;
+				f_set  <= m2.r.a[CSH:4];
+				f_tag  <= m2.x.pa[31:CSH+1];
+				f_way  <= victim(lve_q, rrc);
+				e_sret <= E_S_XL;
+				start_fill(m2.x, m2.r.a);
+				bo.tln   <= ap_tln;
+				bo_pn    <= 3'd4;
+				bo_ingnt <= 1'b1;
+				e_breq   <= 1'b0;
 			end
 			else if (mt_v && !mt_done)
 				e_st <= E_M_START;
@@ -3799,8 +3889,8 @@ always_ff @(posedge clk) begin
 			m4.r.v <= 1'b0;
 			e_dc2_done <= 1'b0;
 			m1_n   <= 1'b0;
-			if (e_st != E_IDLE) e_kill <= 1'b1;
-			if (e_st == E_IDLE) e_job <= 1'b0;
+			if (e_st != E_IDLE || ap_take) e_kill <= 1'b1;
+			if (e_st == E_IDLE && !ap_take) e_job <= 1'b0;
 		end
 
 		//--------------------------------------------------------------
