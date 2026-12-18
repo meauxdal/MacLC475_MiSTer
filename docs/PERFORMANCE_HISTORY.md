@@ -1,0 +1,77 @@
+# Performance work: what worked, what didn't, what's next
+
+Updated 2026-12-18 (HEAD c2f014a on `devel`). Detail for every CPU change lives in [AP68040_changelog.md](../AP68040_changelog.md) (entry numbers below); this file is the short version.
+
+## Goal and rules
+
+- Match a real 25 MHz LC 475. Visible target: Speedometer 4.02 Graphics ratio >= 1.00 in all five colour modes (Mono, Two, Four, Eight, Sixteen) against the Quadra 605 reference times (6.907 / 7.634 / 8.696 / 10.589 / 13.580 s, `local/speedometer-scores.xlsx` sheet Reference).
+- Do not build paths faster than silicon. The MC68040 User's Manual figures (section 10) and the real-hardware test kit (Dec 9 LC 475 captures, `docs/REAL_HW_TEST_KIT.md`) are the reference. Being too fast is a bug, but for now speed comes first.
+- Not allowed by policy: pacer holds to slow things down, a CPU clock raise, DUAL issue, a ROM line cache.
+- Room is the hard limit: A88 fit used 41,338 of 41,910 ALMs (98.6%); A90-A92 add roughly 60-75 more, not checked. Under 1 ns negative setup slack is acceptable on dev builds.
+
+## How to measure
+
+- **Board:** every test build goes to the bedroom MiSTer's `_Alt-II` folder via `scripts/push-core.ps1` (A-numbered tags). Record Speedometer runs (R rows) and Norton System Info (N rows) in `local/speedometer-scores.xlsx`. Bedroom runs follow a fixed procedure and repeat well, so the last run is a valid baseline. The user trusts Norton subtest deltas more than Speedometer. Standard config: 480p, 100 MB (36 MB in recent rows), 32-bit, 128K disk cache.
+- **Board counters:** `rtl/perf_counters.sv` plus `scripts/perflog.py` (capture) and `scripts/perf_report.py` (report), and `scripts/perf_prof.py` for the code sampler (entry 28). `docs/PERF_COUNTERS.md` documents them. Stall counters 50-57: conditional branches, wrong guesses, decoder redirects, refill clocks, pacer holds, AG waits, load-behind-store. Counters 58-63 (since c2f014a): what each wrong-guess redirect finds in the shadow.
+- **Sim (WSL, Verilator):** `tests/timing` (manual-figure clocks, SUITE 1-5; `local/tests/run_t.sh` for the copy rows); `tests/run_cpu040.sh smoke|lc040|machine|mmu|profile|profile-sdram|profile-vsdram`. profile-sdram's "kit method" rows compare with silicon. Only profile-vsdram models VRAM as the hardware has it. `tests/memsweep` is the random regression; plant a fault to prove that a new path is covered.
+
+## Score history (bedroom, Speedometer Graphics / Mono s / Norton CPU / Norton Video)
+
+| Build | Change | Graphics | Mono s | CPU | Video |
+|---|---|---|---|---|---|
+| A30 | store buffer, VRAM posting off | 0.704 | | | |
+| A37 | store fast path | 0.743 | 9.21 | .738 | .760 |
+| A41 | RAM/ROM line-fill bursts | 0.75 | 9.2 | .754 | .781 |
+| A46-A51 | MOVE16 fast paths, early stores, VRAM line burst | 0.776 -> 0.813 | 8.27 | .815 | .934 |
+| A84 | FAST_NSRD (frame-buffer reads) | 0.887 | 7.353 | .892 | .941 |
+| A88 | PRE_PUSH back on | 0.889 | 7.349 | .900 | .945 |
+| A90 | fetch BTB 1024 | 0.890 | 7.334 | .900 | .949 |
+| A91 | SAME_SET_ST | 0.890 | 7.319 | .900 | .949 |
+| A92 | ALLOC_PRE | 0.889 | 7.328 | .898 | .952 |
+
+A92 Speedometer ratios: Mono 0.943, Two 0.950, Four, Eight and Sixteen above 1.0 (colour average 1.004). Speedometer's CPU score was 1.40 through A51 and 1.03 from A84 on; the cause is not recorded here (the pacer, entries 3-4, holds instructions to their manual clocks). For reference, a real Q605 scores Graphics 1.00 and CPU 0.88.
+
+## What worked
+
+CPU (ap68040, `rtl/ap68040_faster/rtl`):
+- Pacer: instructions take at least their manual clocks (entries 3, 4, 10). This was for accuracy, not speed.
+- Data cache misses: store miss 22 -> 15 clocks (5); answered before the victim's push (19); the bus a clock sooner and the answer at the load's own beat (25, 31); a store miss answered at its last beat (32); line buffer answers from the arriving beat (27, 33); dirty push two clocks sooner, RMW misses handled as loads (35); a same-set store goes on during a fill (37, SAME_SET_ST); its allocate asked for at the fill's last TA (38, ALLOC_PRE).
+- Cross-line operands and stores: second lookup in DC1 (1, 2, 6). Caches sized to the 68040's 4 KB (7).
+- Front end: queue 8 -> 16 words (8), half-line fetch (9), BTB-place wait (11), refill after a redirect 3 clocks shorter (21), shadow fetch of a Bcc's other path (23, 24), jumps redirected from AG (26), a wrong guess redirects in the clock it leaves EX (30), branch history table 256 -> 1024 (34), fetch BTB 256 -> 1024 (36, A90).
+- Smaller fixes: exception stacking through the D-cache (12), return stack restored after exceptions (13, 14), PEA/JSR (An) scratch wait removed (15), byte compare for loads next to stores (16), load-after-store matched by PA19-4 (20), exception entry and RTE (29).
+- DMU fast paths (A84-A88): FAST_NSRD (frame-buffer read), FAST_M16RD and FAST_M16ST (MOVE16), and PRE_PUSH. These brought the big step from 0.81 to 0.89 Graphics, together with the A52-A83 work between them.
+
+Machine side:
+- Store buffer with VRAM posting off (A27/A30). Posting VRAM stores hung the machine (A28, A29).
+- RAM/ROM line-fill bursts (A41), the VRAM read fast path (A39, which needed a kill fix after A38 crashed), VRAM stores retiring at TA (A40), and the VRAM line-read burst on line-cache hits (A50).
+- `swim2_memory` passes the beat in its select clock, and a line's second beat is acked when the line turns valid (entries 17, 18).
+- VRAM moved to SDRAM (`VRAM_SDRAM=1` in the qsf).
+
+## What didn't work (don't retry without a new idea)
+
+- **AG Bcc decision** (entry 30): deciding Bcc in AG when no older uop writes the flags. Unrestricted it was slower (BNE.S taken 3.86 -> 4.09), because the early redirect finds the other path not yet in the shadow. Limited to paths the shadow held, it gained +0.1 clock over sets 1-4. Blocked on the shadow-coverage measurement below.
+- **Global history in the Bcc table (GHB)** (changelog "Tried, not kept"; patch in `local/tests/ghb_selector_attempt.patch`): the fetch BTB has no history, so decoder redirects went 8 -> 2134 and sort ran 9-14% slower. Sort's partition compares random data; no predictor learns it.
+- **LOOP_PRED**: +427 ALMs, sort 1.5% slower.
+- **Bcc counter far-end trial** (A89): neutral.
+- **DBcc through the BHT**: 5.00 clocks, faster than silicon's 5.56. Rejected.
+- **Fill passes push**: there is only one push buffer, so it has nothing to act on.
+- **EARLY_RMW** (A81): passed every sim but corrupted the Mac OS heap on hardware. Now off; see `docs/EARLY_RMW_A81_CRASH.md`.
+- **VRAM store posting** (A28/A29): hangs.
+- **PRE_PUSH** crashed in A83 and was fixed by store_holds (da239c9); it is on since A88.
+- **Decoded shadow path** (both Bcc paths decoded): the only lever that closes Mono's gap alone (~7%), but it needs 1,500-2,500 ALMs and there is no room. Decided against on 2026-11-29 (the room went to the floppy).
+
+## Where the time goes now
+
+- Mono (A88 board profile `local/shots/perf/report_a88_mono_run2_cursor_aside.txt`): IPC 0.30; refill after redirects 18.2% of clocks, pacer hold 15.5%, AG register wait 5.1%; 19.2% of conditional branches guessed wrong, 51 wrong guesses and 30 decoder redirects per 1000 instructions, about 7.3 clocks per redirect. The code is spread out: the A-trap dispatcher at 408099B0 is 15.6% of samples, plus short calls and returns, and app code in RAM.
+- Kit rows, ours vs silicon (clocks per line): dirty store 19.17 / 17.48, dirty read 14.21 / 12.27; clean store 18.45 / 17.58, clean read 13.50 / 12.68; copy line 49 / 45.4. `ADDQ.L #1,(A1)` miss is still 4-6 clocks slow.
+- A92 lost slightly on Norton Search (.822 -> .809), CBits S/M (.796 -> .782) and Mono (+9 ms). The suspect is ALLOC_PRE taking the bus ahead of a waiting instruction fetch.
+
+## What's next (in order)
+
+1. **Mono's shadow coverage on the board.** The build of c2f014a is in progress. Run Mono with perflog and read the new "wrong-guess redirects ... found in the shadow" lines from `perf_report.py`. Sim reference: branch suite 78% found, profile-sdram 155 of 156. If found is high, retry the AG Bcc decision limited to shadow-held paths. If most are "nothing held" or many chunks are dropped (the shadow drops any chunk that misses the I-cache; A88's Mono window had about 1.7M ROM I-cache misses), improve the shadow's coverage instead.
+2. **Split A92's losses:** gate `ap_pre` (ap68040_dmu.sv ~1474) off while the fetch has a bus request pending, or build with EARLY_ST's fv-3 term off, to see which half moved Search and CBits.
+3. **Dirty-push bus cost:** push beats take 2 clocks, with a dead clock after the first (entry 35). Look at MEMCjr posting.
+4. **Clean miss rows, the `ADDQ.L #1,(A1)` miss (FAST_RMW idea, mind the A81 crash), copy line 49 vs 45.4.**
+5. **Room for the decoded shadow:** compile `perf_counters` out of play builds (848 ALMs); `iosb` (5,866 ALMs) has not been examined. This is only worth it if steps 1-4 leave Mono and Two short.
+
+Untested by sim: ALLOC_PRE's kill paths and the BIU not granting at the TA; SAME_SET_ST's TCI/bus-error restore. A92's timing report has not been reviewed (watch `b_req`/`b_breq` from DC2/m3/m4 registers).
