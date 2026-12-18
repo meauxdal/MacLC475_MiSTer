@@ -51,6 +51,13 @@ NAMES = [
 IDX = {n: i for i, n in enumerate(NAMES)}
 
 
+def shadow_counts(g):
+    # c50-c55 hold the shadow's counts (VRAM in the SDRAM) rather than
+    # vram_ddr3's read waits: the four kinds of redirect are parts of c50
+    return g("vw_idle") > 0 and (g("vw_drain") + g("vw_accept") + g("vw_beats") +
+                                 g("vw_conflict")) <= g("vw_idle")
+
+
 def load(path):
     rows = []
     with open(path, newline="") as f:
@@ -168,7 +175,7 @@ def report(ds, lo, hi):
         print("  RAM single read cycles / read      %.2f" % (sc / sb))
     if vr:
         print("  VRAM read cycles / beat  %.2f" % (g("vram_rd_cyc") / vr))
-    if vr and g("v_fill"):
+    if vr and g("v_fill") and not shadow_counts(g):
         f = g("v_fill")
         print("  VRAM read waits in vram_ddr3, clocks per fill: idle %.1f "
               "(queued write to the line %.1f), write drain %.1f, DDR3 accept "
@@ -202,6 +209,23 @@ def report(ds, lo, hi):
         print("  share of clocks: refill %.1f%%, pacer hold %.1f%%, AG register wait %.1f%%, "
               "load behind store %.1f%%" % tuple(100 * g(n) / cyc for n in
               ("refill_cyc", "pace_hold", "ag_dep", "st_ld_wait")))
+    # c50-c55 with VRAM in the SDRAM (no VRAM fills from vram_ddr3): what a
+    # wrong guess's redirect found in the fetch's shadow (perf_counters 58-63)
+    sr = g("vw_idle")
+    if shadow_counts(g):
+        found, way, que, none = (g(n) for n in
+                                 ("vw_drain", "vw_accept", "vw_beats", "vw_conflict"))
+        other = sr - found - way - que - none
+        print("  wrong-guess redirects %d: found in the shadow %.1f%%; not found: on its "
+              "way %.1f%%, request waiting %.1f%%, nothing held %.1f%%, other paths held "
+              "%.1f%%; shadow chunks dropped in F1 %d"
+              % ((sr,) + tuple(100 * x / sr for x in (found, way, que, none, other)) +
+                 (g("vw_tail"),)))
+        # (only a Bcc/DBcc asks for its other path: the other wrong guesses,
+        # jumps and returns, are among the ones not found)
+        if g("br_cond_wrong"):
+            print("  conditional wrong guesses whose path the shadow held %.1f%%"
+                  % (100 * found / g("br_cond_wrong")))
 
 
 def main():

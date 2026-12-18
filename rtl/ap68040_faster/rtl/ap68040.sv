@@ -502,8 +502,9 @@ logic   [9:0] dbg_d;
 // [15:0] D1's head operation word, [31:16] the word after it, [47:32] the
 // sequencer's instruction word; [55:48] strobes: D1 start, slow, abs, ns1
 // (ap68040_decode), companion, pair, dep, s0 (ap68040_useq); [57:56] WB
-// retires an instruction, and a second-slot one
-assign dbg_pev = {6'd0, dbg_retire2, dbg_retire, dbg_pu[19:16], dbg_pd[35:32],
+// retires an instruction, and a second-slot one; [63:58] what a wrong
+// guess's redirect found in the shadow (ap68040_fetch dbg_sx)
+assign dbg_pev = {dbg_f[191:186], dbg_retire2, dbg_retire, dbg_pu[19:16], dbg_pd[35:32],
                   dbg_pu[15:0], dbg_pd[31:0]};
 // the refill after a redirect, for the counters: from the redirect's clock
 // until the back end takes a uop

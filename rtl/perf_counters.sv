@@ -74,6 +74,7 @@ module perf_counters (
 	input      [31:0] c_addr,
 	input             m_req, m_ack,
 	input      [11:0] vram_ev,         // vram_ddr3 event strobes, pages 5-6
+	input       [5:0] shadow,          // ap68040 dbg_pev[63:58]: counters 58-63
 	input     [255:0] trap,            // ap68040 dbg_trap: read as 42-49
 	input      [92:0] xev,             // ap68040 dbg_xev: the exception recorder
 	input             xev_clr,         // the CPU's reset: start recording afresh
@@ -156,8 +157,12 @@ end endgenerate
 // the line, a write's clock, turnaround), 59 the write FIFO draining, 60
 // the DDR3 accepting the fill, 61 the fill's data beats, 62 of 58: a write
 // to the line queued, 63 of 61: another line's fill tail (the scanline DMA
-// wait is counter 34)
-wire [5:0] vw = {vram_ev[11], vram_ev[7], vram_ev[6], vram_ev[5], vram_ev[3], vram_ev[2]};
+// wait is counter 34).  With VRAM in the SDRAM (vram_ddr3 not built, those
+// strobes zero) they count instead what a wrong guess's redirect found in
+// the fetch's shadow (ap68040_fetch dbg_sx): 58 such redirects, 59 loaded
+// a shadow entry, 60 its path on its way, 61 its request still waiting, 62
+// nothing held or waiting at all, 63 shadow chunks dropped in F1
+wire [5:0] vw = {vram_ev[11], vram_ev[7], vram_ev[6], vram_ev[5], vram_ev[3], vram_ev[2]} | shadow;
 reg  [31:0] cv [0:5];
 generate for (g = 0; g < 6; g = g + 1) begin : g_cv
 	initial cv[g] = 32'd0;

@@ -1528,9 +1528,45 @@ always_ff @(posedge clk)
 	end
 // synthesis translate_on
 
+// observation only (SHADOW): what a back-end redirect for a wrong guess
+// found, as one-clock strobes a clock after it, for the perf counters:
+// [0] such a redirect, [1] it loaded a shadow entry, else its path was
+// [2] on its way (F1/F2), [3] a request still waiting for F0, [4] not held
+// at all, with nothing held or waiting for any path (the rest: other paths
+// held); [5] a shadow chunk dropped in F1 (a cache miss, uncachable, a
+// fault or a walk).  The redirect's address and what was held are taken in
+// its clock and compared the clock after (the redirect empties the entries
+// and requests but leaves their addresses; nothing writes an address that
+// clock: alt_go waits for the redirect, and a request pushed then takes
+// only a free slot).
+logic        sx_r, sx_hit, sx_f1, sx_f2, sx_none, sx_drop;
+logic [30:0] sx_pc;
+logic  [1:0] sx_apv, sx_f1i, sx_f2i;
+always_ff @(posedge clk) begin
+	sx_r    <= SHADOW && nreset && redir_v && redir_br;
+	sx_hit  <= sh_use;
+	sx_pc   <= redir_pc[31:1];
+	sx_apv  <= ap_v;
+	sx_f1   <= f1_v && f1_alt;
+	sx_f1i  <= f1_ai;
+	sx_f2   <= f2_alt && f2_n != 3'd0;
+	sx_f2i  <= f2_ai;
+	sx_none <= sh_v == '0 && ap_v == '0 && !(f1_v && f1_alt) &&
+	           !(f2_alt && f2_n != 3'd0) && !(f3_alt && f3_n != 3'd0);
+	sx_drop <= SHADOW && nreset && f1_go && f1_alt && !x_hit;
+end
+wire       sx_way = (sx_f1 && sh_pc[sx_f1i] == sx_pc) || (sx_f2 && sh_pc[sx_f2i] == sx_pc);
+wire       sx_q   = (sx_apv[0] && ap_pc[0] == sx_pc) || (sx_apv[1] && ap_pc[1] == sx_pc);
+wire [5:0] dbg_sx = {sx_drop,
+                     sx_r && !sx_hit && !sx_way && !sx_q && sx_none,
+                     sx_r && !sx_hit && !sx_way && sx_q,
+                     sx_r && !sx_hit && sx_way,
+                     sx_r && sx_hit,
+                     sx_r};
+
 // observation only: what F0/F1 and the miss engine are doing
 logic [11:0] dbg_iw;   // the valid RAMs' write as it was made: {v, ways, set}
-assign dbg_f = {13'd0, f0_go, tw_hit, f1_go, f1_deliver, f1_bkind, f1_bt, f1_v,
+assign dbg_f = {dbg_sx, 7'd0, f0_go, tw_hit, f1_go, f1_deliver, f1_bkind, f1_bt, f1_v,
                 fras_n, fras_tp, fnew, busy, stale, 3'(st),
                 // (bits 96..157: the head of the queue as D1 sees it)
                 12'd0, cnt, qh, qp0.legal, qp0.slow, qp0.b, qp0.tot, qw[1], qw[0],

@@ -191,6 +191,7 @@ perf_counters perf (
 	.c_req(cpu_bus_req), .c_ack(cpu_bus_ack), .c_write(cpu_bus_write),
 	.c_instr(cpu_bus_instr), .c_line(c_siz == 2'b11), .c_addr(cpu_bus_addr),
 	.m_req(bus_req), .m_ack(bus_ack), .vram_ev(perf_vram_ev),
+	.shadow(dbg_pev[63:58]),
 	.trap(dbg_trap),
 	.xev(dbg_xev), .xev_clr(!nreset),
 	.row1(perf_rows[223:160]), .row2(perf_rows[159:128]),
