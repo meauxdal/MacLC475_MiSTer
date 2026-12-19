@@ -481,12 +481,9 @@ wire dafb_vbl;
 wire [63:0] debug_adb_mouse, debug_adb_host;
 wire [31:0] debug_scc;
 
-// The NetBSD kernel-entry hang (2026-12-07): counters 58-59 (the VRAM read
-// waits, always 0 with VRAM_SDRAM) carry the SCC's state instead, snapshot
-// word 31 = perflog.py's c50 (the se30_scc dbg word) and c51 ($5CC0 in the
-// top half, then ipl_n), to show which source holds level 4.
 wire [31:0] perf_rd_cpu;
-`ifdef VRAM_SDRAM
+`ifdef MACLC475_SCC_DIAG
+// Replace snapshot word 31 (c50/c51) only when tracing SCC interrupts.
 assign perf_rd_data = (perf_rd_idx == 9'd58) ? debug_scc :
                       (perf_rd_idx == 9'd59) ? {16'h5CC0, 13'd0, ipl_n} :
                                                perf_rd_cpu;
