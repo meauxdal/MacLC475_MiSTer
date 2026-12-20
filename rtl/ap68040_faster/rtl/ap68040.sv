@@ -462,9 +462,9 @@ ap68040_fetch #(.BTIC(BTIC), .HLF(HLF), .SHADOW(SHADOW), .S1_CLASSES(S1_CLASSES)
 	.sn_ihit(sn_ihit), .dbg_f(dbg_f),
 	.dbg_sh_used(dbg_sh_used),
 	.b_req(b_req[1]), .b_breq(b_breq[1]),
-	.b_gnt(b_gnt[1]), .b_done(b_done[1]), .b_err(b_err[1]),
-	.b_rvalid(b_rvalid && b_rclient == 1'b1), .b_rdata(b_rdata), .b_rbeat(b_rbeat),
-	.b_rtci(b_rtci)
+	.b_gnt(b_gnt[1]), .b_done(e_done[1]), .b_err(b_err[1]),
+	.b_rvalid(e_rvalid && e_rclient == 1'b1), .b_rdata(e_rdata), .b_rbeat(e_rbeat),
+	.b_rtci(e_rtci)
 );
 assign b_wdata[1] = '0;
 

@@ -12,6 +12,7 @@
 #           +TPASS=p +TMAX=lines   (the trace follows the second, timed run of the test)
 # SUITE=n (environment): 1 the first set, 2 the rest of the tables, 3 the instruction supply, 4 the sweep
 #           (instruction length, branches, calls and returns)
+#           7 repeated instruction-cache fills (simulation only)
 # PASSES=n (environment) sets how often the whole program runs; the last pass is reported.
 # Output: RESULT lines "warm clocks|units|UM clocks per unit|first-pass clocks|name",
 # all under local/tests/timing (ignored by git).

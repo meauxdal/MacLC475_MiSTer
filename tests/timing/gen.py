@@ -503,6 +503,17 @@ def build(mode):
     t6("VIA1 read: MOVE.B (A0),D0", -1, 0x1010, units=16, setup=via)
     if HW:
         return mem, tests, st["pc"]
+    # Exceed the 4K I-cache on both passes. BRA.S skips seven illegal
+    # words per line and lands at the same long-word offset each time.
+    test("(empty: marker overhead)", 1, 0, nop, nop, suite=7)
+    test("I-cache stream: 8K of MOVEQ", 512, -1, nop, rep(4096, 0x7201), suite=7)
+    def align_line(offset):
+        def setup():
+            while (st["pc"] + 8) % 16 != offset: emit(0x7201)
+        return setup
+    for offset in (0, 4, 8, 12):
+        test("I-cache BRA.S line offset %d" % offset, 320, -1, align_line(offset),
+             rep(320, 0x600E, *([0x4AFC] * 7)), suite=7)
     emit(0x7E7F, 0x23C7, MARK >> 16, MARK & 0xFFFF)     # marker $7F: end of pass
     emit(0x5386)                                        # SUBQ.L #1,D6
     emit(0x6600, (top - (st["pc"] + 2)) & 0xFFFF)       # BNE.W top
