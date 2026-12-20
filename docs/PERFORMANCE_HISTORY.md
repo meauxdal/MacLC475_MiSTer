@@ -1,18 +1,18 @@
 # Performance work: what worked, what didn't, what's next
 
-Updated 2026-12-18 (HEAD c2f014a on `devel`). Detail for every CPU change lives in [AP68040_changelog.md](../AP68040_changelog.md) (entry numbers below); this file is the short version.
+Updated 2026-12-19 (A95 diagnostics on `devel`). Detail for every CPU change lives in [AP68040_changelog.md](../AP68040_changelog.md) (entry numbers below); this file is the short version.
 
 ## Goal and rules
 
 - Match a real 25 MHz LC 475. Visible target: Speedometer 4.02 Graphics ratio >= 1.00 in all five colour modes (Mono, Two, Four, Eight, Sixteen) against the Quadra 605 reference times (6.907 / 7.634 / 8.696 / 10.589 / 13.580 s, `local/speedometer-scores.xlsx` sheet Reference).
 - Do not build paths faster than silicon. The MC68040 User's Manual figures (section 10) and the real-hardware test kit (Dec 9 LC 475 captures, `docs/REAL_HW_TEST_KIT.md`) are the reference. Being too fast is a bug, but for now speed comes first.
 - Not allowed by policy: pacer holds to slow things down, a CPU clock raise, DUAL issue, a ROM line cache.
-- Room is the hard limit: A88 fit used 41,338 of 41,910 ALMs (98.6%); A90-A92 add roughly 60-75 more, not checked. Under 1 ns negative setup slack is acceptable on dev builds.
+- Room is the hard limit: A94 fit used 41,544 of 41,910 ALMs (99.1%). Under 1 ns negative setup slack is acceptable on dev builds.
 
 ## How to measure
 
 - **Board:** every test build goes to the bedroom MiSTer's `_Alt-II` folder via `scripts/push-core.ps1` (A-numbered tags). Record Speedometer runs (R rows) and Norton System Info (N rows) in `local/speedometer-scores.xlsx`. Bedroom runs follow a fixed procedure and repeat well, so the last run is a valid baseline. The user trusts Norton subtest deltas more than Speedometer. Standard config: 480p, 100 MB (36 MB in recent rows), 32-bit, 128K disk cache.
-- **Board counters:** `rtl/perf_counters.sv` plus `scripts/perflog.py` (capture) and `scripts/perf_report.py` (report), and `scripts/perf_prof.py` for the code sampler (entry 28). `docs/PERF_COUNTERS.md` documents them. Stall counters 50-57: conditional branches, wrong guesses, decoder redirects, refill clocks, pacer holds, AG waits, load-behind-store. Counters 58-63 (since c2f014a): what each wrong-guess redirect finds in the shadow.
+- **Board counters:** `rtl/perf_counters.sv` plus `scripts/perflog.py` (capture) and `scripts/perf_report.py` (report), and `scripts/perf_prof.py` for the code sampler (entry 28). `docs/PERF_COUNTERS.md` documents them. Stall counters 50-57: conditional branches, wrong guesses, decoder redirects, refill clocks, pacer holds, AG waits, load-behind-store. A94 counters 58-63 measure shadow coverage at EX. For A95 use `--early-shadow` (see PERF_COUNTERS.md).
 - **Sim (WSL, Verilator):** `tests/timing` (manual-figure clocks, SUITE 1-5; `local/tests/run_t.sh` for the copy rows); `tests/run_cpu040.sh smoke|lc040|machine|mmu|profile|profile-sdram|profile-vsdram`. profile-sdram's "kit method" rows compare with silicon. Only profile-vsdram models VRAM as the hardware has it. `tests/memsweep` is the random regression; plant a fault to prove that a new path is covered.
 
 ## Score history (bedroom, Speedometer Graphics / Mono s / Norton CPU / Norton Video)
@@ -68,9 +68,9 @@ Machine side:
 
 ## What's next (in order)
 
-1. **Mono's shadow coverage on the board.** The build of c2f014a is in progress. Run Mono with perflog and read the new "wrong-guess redirects ... found in the shadow" lines from `perf_report.py`. Sim reference: branch suite 78% found, profile-sdram 155 of 156. If found is high, retry the AG Bcc decision limited to shadow-held paths. If most are "nothing held" or many chunks are dropped (the shadow drops any chunk that misses the I-cache; A88's Mono window had about 1.7M ROM I-cache misses), improve the shadow's coverage instead.
+1. **Early shadow availability.** A94 (8a1b9aa) fixed the SCC override. Three Mono and three 2-bit runs each found 75.7% of conditional wrong guesses in the shadow at EX. Refill cost 17.83% and 16.46% of clocks respectively. A95 measures whether both the entry and operands were ready earlier. In timing suite 5's cold sort partition (+SB=1 +WAITS=2 +BWAITS=1), 1,005 of 1,010 hits had the entry at AG, none had operands ready there. Measure both modes on hardware before changing branch handling.
 2. **Split A92's losses:** gate `ap_pre` (ap68040_dmu.sv ~1474) off while the fetch has a bus request pending, or build with EARLY_ST's fv-3 term off, to see which half moved Search and CBits.
-3. **Dirty-push bus cost:** push beats take 2 clocks, with a dead clock after the first (entry 35). Look at MEMCjr posting.
+3. **Dirty writeback.** A95 profile-vsdram +SCAN=640 had zero extra CPU data clocks on 26,624 RAM line write beats (cases 22-24). The two idle clocks between push and next RAM data line read occurred 504 times in 512 dirty store iterations, zero in the dirty read and setup controls. Check c34 on hardware before trying earlier allocation. Preserve arbitration, kill and push-error handling.
 4. **Clean miss rows, the `ADDQ.L #1,(A1)` miss (FAST_RMW idea, mind the A81 crash), copy line 49 vs 45.4.**
 5. **Room for the decoded shadow:** compile `perf_counters` out of play builds (848 ALMs); `iosb` (5,866 ALMs) has not been examined. This is only worth it if steps 1-4 leave Mono and Two short.
 

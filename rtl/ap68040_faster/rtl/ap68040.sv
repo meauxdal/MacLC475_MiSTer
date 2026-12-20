@@ -278,6 +278,8 @@ assign d_oe = sn_d_oe || b_d_oe;
 logic        redir_v, flush, fe_flush;
 logic [31:0] redir_pc;
 logic        redir_br;
+logic  [3:0] dbg_sh_ready, dbg_sh_used;
+logic  [4:0] dbg_early;
 logic        alt_req;
 logic [31:0] alt_pc;
 logic        exc_go, exc_pend;
@@ -328,6 +330,7 @@ ap68040_backend #(.HAS_FPU(HAS_FPU), .FPU_REVISION(FPU_REVISION), .FPU_PIPE(FPU_
                   .SKID(SKID), .DIV_STEPS(DIV_STEPS), .DUAL(DUAL), .PACE(PACE)) be (
 	.clk(clk), .nreset(nreset),
 	.in_v(uo_v), .in_u(uo_u), .in_s(uo_s), .in_rdy(uo_rdy),
+	.dbg_sh_ready(dbg_sh_ready), .dbg_sh_used(dbg_sh_used), .dbg_early(dbg_early),
 	.redir_v(redir_v), .redir_pc(redir_pc), .redir_br(redir_br), .flush(flush), .fe_flush(fe_flush),
 	.ras_rv(ras_rv), .ras_rtp(ras_rtp), .ras_rn(ras_rn),
 	.exc_go(exc_go), .exc_pend(exc_pend), .exc_kind(exc_kind), .exc_ssp(exc_ssp),
@@ -458,6 +461,7 @@ ap68040_fetch #(.BTIC(BTIC), .HLF(HLF), .SHADOW(SHADOW), .S1_CLASSES(S1_CLASSES)
 	.ic_inv_done(ic_inv_done),
 	.sn_inv(sn_ic), .sn_inv_pa(sn_ic_pa), .sn_inv_all(sn_ic_all), .sn_inv_done(sn_ic_done),
 	.sn_ihit(sn_ihit), .dbg_f(dbg_f),
+	.dbg_sh_ready(dbg_sh_ready), .dbg_sh_used(dbg_sh_used),
 	.b_req(b_req[1]), .b_breq(b_breq[1]),
 	.b_gnt(b_gnt[1]), .b_done(b_done[1]), .b_err(b_err[1]),
 	.b_rvalid(b_rvalid && b_rclient == 1'b1), .b_rdata(b_rdata), .b_rbeat(b_rbeat),
@@ -502,9 +506,9 @@ logic   [9:0] dbg_d;
 // [15:0] D1's head operation word, [31:16] the word after it, [47:32] the
 // sequencer's instruction word; [55:48] strobes: D1 start, slow, abs, ns1
 // (ap68040_decode), companion, pair, dep, s0 (ap68040_useq); [57:56] WB
-// retires an instruction, and a second-slot one; [63:58] what a wrong
-// guess's redirect found in the shadow (ap68040_fetch dbg_sx)
-assign dbg_pev = {dbg_f[191:186], dbg_retire2, dbg_retire, dbg_pu[19:16], dbg_pd[35:32],
+// retires an instruction, and a second-slot one; [62:58] early availability
+// of conditional shadow hits (ap68040_backend dbg_early)
+assign dbg_pev = {1'b0, dbg_early, dbg_retire2, dbg_retire, dbg_pu[19:16], dbg_pd[35:32],
                   dbg_pu[15:0], dbg_pd[31:0]};
 // the refill after a redirect, for the counters: from the redirect's clock
 // until the back end takes a uop

@@ -171,6 +171,8 @@ module ap68040_backend
 	// jump or return leaves EX guessed wrong, [3] the pacer holds EX this
 	// clock, [4] AG holds this clock for a register an older uop writes
 	output logic   [4:0] dbg_bp,
+	input  logic   [3:0] dbg_sh_ready, dbg_sh_used,
+	output logic   [4:0] dbg_early,
 	output logic        fetch_stop      // no new instruction fetches: stopped
                                         // (STOP) or halted
 );
@@ -1504,6 +1506,39 @@ assign dbg_bp = {ag_interlock && !stall_dc1,
                  adv_ex && ex_br && ex_mispred && !pf_cond,
                  adv_ex && pf_cond && ex_mispred,
                  adv_ex && pf_cond};
+
+// Follow the entries present when the branch left AG and DC2. A slot
+// goes invalid on reuse. Mask on stalls too, so a refill cannot inherit
+// the old slot's age. Only count the entry actually used at EX.
+logic [3:0] sh_d1, sh_d2, sh_ex, sh_late;
+logic       ok_d1, ok_d2, ok_ex, ok_late;
+wire ex_cc_pending = ex_v && (|ex_u.ccr_we || ex_u.op == OP_RTE ||
+                             (ex_s.v && |ex_s.ccr_we));
+wire ag_cc_pending = ex_cc_pending ||
+                     (dc1_v && (|dc1_u.ccr_we || dc1_u.op == OP_RTE || (dc1_s.v && |dc1_s.ccr_we))) ||
+                     (dc2_v && (|dc2_u.ccr_we || dc2_u.op == OP_RTE || (dc2_s.v && |dc2_s.ccr_we)));
+wire ag_ready = (!ag_cc_pending || ag_u.cond < 2) &&
+                (ag_u.op != OP_DBCC || !pend_w(ag_u.b_reg));
+wire dc2_ready = (!ex_cc_pending || dc2_u.cond < 2) &&
+                 (dc2_u.op != OP_DBCC || !ex_v ||
+                  (!(ex_u.d_v && ex_u.d_reg == dc2_u.b_reg) &&
+                   !(ex_s.v && ex_s.d_v && ex_s.d_reg == dc2_u.b_reg)));
+wire early_hit = |(sh_ex & dbg_sh_used);
+always_ff @(posedge clk) begin
+	sh_d1   <= adv_ag  ? dbg_sh_ready : sh_d1 & dbg_sh_ready;
+	sh_d2   <= (adv_dc1 ? sh_d1 : sh_d2) & dbg_sh_ready;
+	sh_ex   <= (adv_dc2 ? sh_d2 : sh_ex) & dbg_sh_ready;
+	sh_late <= adv_dc2 ? dbg_sh_ready : sh_late & dbg_sh_ready;
+	if (adv_ag)  ok_d1   <= ag_ready;
+	if (adv_dc1) ok_d2   <= ok_d1;
+	if (adv_dc2) begin
+		ok_ex   <= ok_d2;
+		ok_late <= dc2_ready;
+	end
+	dbg_early <= (nreset && dbg_bp[1] && |dbg_sh_used) ?
+	             {ok_late && |(sh_late & dbg_sh_used), ok_ex && early_hit,
+	              ok_ex, early_hit, 1'b1} : 5'd0;
+end
 // (BRA and BSR reach EX as a Bcc that is always taken: their figure, 2,
 // has no shorter case -- only a true Bcc's 3 and a DBcc's 4 do)
 wire        pace_br   = (ex_u.br == BR_COND) && ((ex_u.op == OP_BCC && ex_u.tmin == 6'd3) || ex_u.op == OP_DBCC);

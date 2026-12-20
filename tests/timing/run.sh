@@ -8,7 +8,7 @@
 #           +WAITS=n       extra clocks before the first acknowledge of a transfer
 #           +BWAITS=n      extra clocks before each later beat of a line
 #           +TRACE=n       per-clock pipeline trace of test n (0-based line of tests.txt)
-#           +STALLS=1      the CPU's stall counters (perf_counters 50-57) for each timed run
+#           +STALLS=1      the CPU's stall counters (perf_counters 50-63) for each timed run
 #           +TPASS=p +TMAX=lines   (the trace follows the second, timed run of the test)
 # SUITE=n (environment): 1 the first set, 2 the rest of the tables, 3 the instruction supply, 4 the sweep
 #           (instruction length, branches, calls and returns)
@@ -22,7 +22,7 @@ mkdir -p "$out"
 sources=$(sed -n 's/.*-name \(SYSTEMVERILOG\|VERILOG\)_FILE .*"\([^"]*\)".*/rtl\/ap68040_faster\/rtl\/\2/p' rtl/ap68040_faster/rtl/ap68040.qip)
 newer=$(find rtl tests/timing/tb_timing.sv -newer "$out/obj/Vtb_timing" 2>/dev/null | head -n 1)
 if [ ! -x "$out/obj/Vtb_timing" ] || [ -n "$newer" ]; then
-    verilator --binary --timing -j "${JOBS:-4}" -Wno-fatal --top-module tb_timing -DCPU_AP68040 \
+    verilator --binary --timing -j "${JOBS:-4}" -Wno-fatal --top-module tb_timing -DCPU_AP68040 -DVRAM_SDRAM \
         --Mdir "$out/obj" -Irtl -Irtl/ap68040_faster/rtl -Irtl/ap68040_faster/rtl/fpu \
         $sources rtl/bus040.sv rtl/wombat_store_buffer.sv rtl/perf_counters.sv rtl/cpu040.sv \
         tests/timing/tb_timing.sv > "$out/build.log" 2>&1 || { tail -n 40 "$out/build.log"; exit 1; }

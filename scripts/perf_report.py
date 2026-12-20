@@ -8,7 +8,7 @@
 #      docs/PERF_COUNTERS.md.
 #
 #   python scripts/perf_report.py capture.csv [--from S --to S]
-#                                 [--metric NAME] [--no-timeline]
+#                                 [--metric NAME] [--no-timeline] [--early-shadow]
 #
 # The window search marks samples whose --metric rate (default vram, VRAM read
 # plus write beats) is over 4x the capture's median, and takes the longest
@@ -130,7 +130,7 @@ def find_window(ds, name):
     return best
 
 
-def report(ds, lo, hi):
+def report(ds, lo, hi, early_shadow=False):
     win = [d for _, d in ds[lo:hi]]
     out = [d for _, d in ds[:lo] + ds[hi:] if d[0]]
     tot = [sum(c) for c in zip(*win)]
@@ -142,7 +142,12 @@ def report(ds, lo, hi):
         print("idle:   %.2f s outside the window" % (otot[0] / CLK_HZ))
     print("\n%-16s %14s %14s %14s" % ("counter", "window total", "window /s",
                                      "idle /s"))
-    for i, n in enumerate(NAMES):
+    names = NAMES.copy()
+    if early_shadow:
+        names[34] = "push_gap_read"
+        names[50:56] = ["cond_sh_hit", "ag_target", "ag_operands", "ag_both",
+                        "dc2_both", "line_wr_wait"]
+    for i, n in enumerate(names):
         idle = "%14.0f" % (otot[i] * CLK_HZ / otot[0]) if otot else ""
         print("%-16s %14d %14.0f %s" % (n, tot[i], tot[i] / secs, idle))
 
@@ -175,7 +180,7 @@ def report(ds, lo, hi):
         print("  RAM single read cycles / read      %.2f" % (sc / sb))
     if vr:
         print("  VRAM read cycles / beat  %.2f" % (g("vram_rd_cyc") / vr))
-    if vr and g("v_fill") and not shadow_counts(g):
+    if vr and g("v_fill") and not early_shadow and not shadow_counts(g):
         f = g("v_fill")
         print("  VRAM read waits in vram_ddr3, clocks per fill: idle %.1f "
               "(queued write to the line %.1f), write drain %.1f, DDR3 accept "
@@ -212,7 +217,20 @@ def report(ds, lo, hi):
     # c50-c55 with VRAM in the SDRAM (no VRAM fills from vram_ddr3): what a
     # wrong guess's redirect found in the fetch's shadow (perf_counters 58-63)
     sr = g("vw_idle")
-    if shadow_counts(g):
+    if early_shadow:
+        hits, target, operands, ag, dc2, waits = tot[50:56]
+        if not (ag <= min(target, operands) and max(target, operands, dc2) <= hits
+                and target + operands - ag <= hits and hits <= g("br_cond_wrong")):
+            print("  check counter layout or window edges (snapshot words sample different clocks)")
+        if hits:
+            print("  conditional shadow hits %d: AG target %.2f%%, operands %.2f%%, "
+                  "both %.2f%%; DC2 both %.2f%%" %
+                  (hits, 100 * target / hits, 100 * operands / hits, 100 * ag / hits, 100 * dc2 / hits))
+        print("  RAM line write waits after TS: %d clocks (%.4f%% of clocks)" %
+              (waits, 100 * waits / cyc))
+        print("  pushes followed by two idle clocks then a RAM line read: %d "
+              "(%.4f%% of clocks in gaps)" % (tot[34], 200 * tot[34] / cyc))
+    elif shadow_counts(g):
         found, way, que, none = (g(n) for n in
                                  ("vw_drain", "vw_accept", "vw_beats", "vw_conflict"))
         other = sr - found - way - que - none
@@ -236,6 +254,8 @@ def main():
     ap.add_argument("--metric", default="vram",
                     help="window search rate: vram or a counter name")
     ap.add_argument("--no-timeline", action="store_true")
+    ap.add_argument("--early-shadow", action="store_true",
+                    help="decode A95 SDRAM counters 58-63 (early shadow and RAM writes)")
     a = ap.parse_args()
 
     rows = load(a.csv)
@@ -256,7 +276,7 @@ def main():
         if hi == lo:
             print("\nno busy stretch found (all idle?); give --from/--to")
             return
-    report(ds, lo, hi)
+    report(ds, lo, hi, a.early_shadow)
 
 
 if __name__ == "__main__":

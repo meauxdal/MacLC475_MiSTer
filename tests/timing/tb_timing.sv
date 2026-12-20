@@ -13,7 +13,7 @@ reg [31:0] rdata = 0;
 reg [31:0] mem [0:(1<<17)-1];
 integer WAITS = 0, BWAITS = 0, SB = 0, TRACE = -1, TPASS = 2, TMAX = 400, DM = 0, STALLS = 0;
 // +STALLS=1: the CPU's stall counters (perf_counters 50-57) over each timed run
-integer sx [0:127][0:7];
+integer sx [0:127][0:13];
 reg tracing = 0, trun = 0;
 integer tlines = 0;
 integer cyc = 0, cnt = 0;
@@ -66,6 +66,7 @@ always @(posedge clk) begin
                     else begin
                         t_mark[wdata[6:0]] <= cyc;
                         for (int j = 0; j < 8; j++) sx[wdata[6:0]][j] <= tb_timing.dut.perf.cx[j];
+                        for (int j = 0; j < 6; j++) sx[wdata[6:0]][8+j] <= tb_timing.dut.perf.cv[j];
                         // (a test runs twice in a row: the second, timed run is traced)
                         if (pass == TPASS && wdata[6:0] == 2*TRACE) begin tracing <= trun; trun <= 1; end
                         if (wdata[6:0] == 2*TRACE + 1) tracing <= 0;
@@ -172,6 +173,10 @@ task report;
                          sx[2*k+1][0] - sx[2*k][0], sx[2*k+1][1] - sx[2*k][1], sx[2*k+1][2] - sx[2*k][2],
                          sx[2*k+1][3] - sx[2*k][3], sx[2*k+1][4] - sx[2*k][4], sx[2*k+1][5] - sx[2*k][5],
                          sx[2*k+1][6] - sx[2*k][6], sx[2*k+1][7] - sx[2*k][7]);
+            if (STALLS != 0)
+                $display("STALLS shadow %0d ag_target %0d ag_operands %0d ag_both %0d dc2_both %0d line_wr_wait %0d",
+                         sx[2*k+1][8] - sx[2*k][8], sx[2*k+1][9] - sx[2*k][9], sx[2*k+1][10] - sx[2*k][10],
+                         sx[2*k+1][11] - sx[2*k][11], sx[2*k+1][12] - sx[2*k][12], sx[2*k+1][13] - sx[2*k][13]);
             k = k + 1;
         end
         $display("RESULT bus beats: instr %0d data-read %0d write %0d, cycles %0d", nbus_i, nbus_d, nbus_w, cyc);

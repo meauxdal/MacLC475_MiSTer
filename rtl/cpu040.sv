@@ -185,13 +185,29 @@ end endgenerate
 //----------------------------------------------------------------------------
 // the rest of wombat_cpu's ports
 //----------------------------------------------------------------------------
+// A line write needs TS and four data clocks. Count only extra data clocks.
+wire line_write_wait = cpu_bus_req && cpu_bus_write && c_siz == 2'b11 &&
+                       cpu_bus_addr[31:30] == 0 && debug_busy && !cpu_bus_ack;
+`ifdef VRAM_SDRAM
+// Last push TA, two idle clocks, then a RAM data line read's TS.
+reg [2:0] push_gap;
+always @(posedge clk)
+	if (!nreset) push_gap <= 0;
+	else push_gap <= {push_gap[1:0] & {2{!cpu_bus_req}},
+	                  cpu_bus_req && cpu_bus_ack && cpu_bus_write && !cpu_line_more &&
+	                  c_siz == 2'b11 && c_tm == 3'd0 && c_a[31:30] == 0};
+wire push_read = push_gap[2] && !c_ts_n && cpu_bus_req && !cpu_bus_write &&
+                 !cpu_bus_instr && c_siz == 2'b11 && c_a[31:30] == 0;
+`else
+wire push_read = 1'b0;
+`endif
 perf_counters perf (
 	.clk(clk), .clear(perf_clear), .freeze(perf_freeze), .page(perf_page),
 	.retire(dbg_pev[56]), .retire2(dbg_pev[57]), .core(dbg_perf),
 	.c_req(cpu_bus_req), .c_ack(cpu_bus_ack), .c_write(cpu_bus_write),
 	.c_instr(cpu_bus_instr), .c_line(c_siz == 2'b11), .c_addr(cpu_bus_addr),
 	.m_req(bus_req), .m_ack(bus_ack), .vram_ev(perf_vram_ev),
-	.shadow(dbg_pev[63:58]),
+	.shadow({line_write_wait, dbg_pev[62:58]}), .push_read(push_read),
 	.trap(dbg_trap),
 	.xev(dbg_xev), .xev_clr(!nreset),
 	.row1(perf_rows[223:160]), .row2(perf_rows[159:128]),

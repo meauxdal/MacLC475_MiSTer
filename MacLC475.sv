@@ -1525,8 +1525,8 @@ assign     eth_mem_rvalid = ddr_wait_eth && DDRAM_DOUT_READY;
 //                the trailer so perflog.py's 23-word snapshot is unchanged
 //   words 27-30  counters 50-57, the CPU's own stalls (perf_counters.sv),
 //                after the trap capture, read by perflog.py as c42-c49
-//   words 31-33  counters 58-63, VRAM read waits in vram_ddr3, read by
-//                perflog.py as c50-c55 (0 in VRAM_SDRAM builds)
+//   words 31-33  counters 58-63, perflog.py c50-c55: VRAM read waits
+//                or early shadow and RAM line write waits with VRAM_SDRAM
 //   words 34-161 the exception recorder (perf_counters.sv): 64 rows of
 //                {PC, fault address} {vector/format/SR, time}, the first 48
 //                exceptions since the CPU's reset and a ring of later ones

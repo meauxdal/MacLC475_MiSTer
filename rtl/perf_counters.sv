@@ -74,7 +74,8 @@ module perf_counters (
 	input      [31:0] c_addr,
 	input             m_req, m_ack,
 	input      [11:0] vram_ev,         // vram_ddr3 event strobes, pages 5-6
-	input       [5:0] shadow,          // ap68040 dbg_pev[63:58]: counters 58-63
+	input       [5:0] shadow,          // RAM line write wait and dbg_pev[62:58]
+	input             push_read,       // SDRAM only: a RAM read two idle clocks after a push
 	input     [255:0] trap,            // ap68040 dbg_trap: read as 42-49
 	input      [92:0] xev,             // ap68040 dbg_xev: the exception recorder
 	input             xev_clr,         // the CPU's reset: start recording afresh
@@ -112,7 +113,7 @@ wire [5:0] cat = {
 wire [N-1:0] ev = {
 	// pages 5 and 6: vram_ddr3's events, six replaced by the core's
 	core[15:13], core[10], ram_rd_linec, core[12],
-	core[8], vram_ev[4], core[7], ram_rd_line, vram_ev[1:0],
+	core[8], vram_ev[4] | push_read, core[7], ram_rd_line, vram_ev[1:0],
 	// page 4
 	m_req && !m_ack, m_req,
 	c_req && vram && c_write, beat && vram && c_write,
@@ -158,11 +159,14 @@ end endgenerate
 // the DDR3 accepting the fill, 61 the fill's data beats, 62 of 58: a write
 // to the line queued, 63 of 61: another line's fill tail (the scanline DMA
 // wait is counter 34).  With VRAM in the SDRAM (vram_ddr3 not built, those
-// strobes zero) they count instead what a wrong guess's redirect found in
-// the fetch's shadow (ap68040_fetch dbg_sx): 58 such redirects, 59 loaded
-// a shadow entry, 60 its path on its way, 61 its request still waiting, 62
-// nothing held or waiting at all, 63 shadow chunks dropped in F1
-wire [5:0] vw = {vram_ev[11], vram_ev[7], vram_ev[6], vram_ev[5], vram_ev[3], vram_ev[2]} | shadow;
+// strobes zero): 58 conditional shadow hits, 59 entry available at AG,
+// 60 operands ready at AG, 61 both at AG, 62 both at DC2 (all subsets
+// of 58), 63 RAM line write clocks waiting after TS.
+`ifdef VRAM_SDRAM
+wire [5:0] vw = shadow;
+`else
+wire [5:0] vw = {vram_ev[11], vram_ev[7], vram_ev[6], vram_ev[5], vram_ev[3], vram_ev[2]};
+`endif
 reg  [31:0] cv [0:5];
 generate for (g = 0; g < 6; g = g + 1) begin : g_cv
 	initial cv[g] = 32'd0;

@@ -46,7 +46,16 @@ Four rows of hex. Rows 1, 3 and 4 hold two counters each (left, right); row 2 is
 | c48 | `ag_dep` | clocks AG waits for a register an older uop writes |
 | c49 | `st_ld_wait` | clocks a load in DC2 waits for an older store to its bytes (or for the data RAM write ahead of it) |
 
-`tests/timing/run.sh +STALLS=1` prints the same eight for each timed bench run.
+### A95 SDRAM capture
+
+Use `perflog.ps1 -EarlyShadow` or `python scripts/perf_report.py capture.csv --early-shadow`. Omit this option for A94. Leave `MACLC475_SCC_DIAG` undefined.
+
+- c50 counts mispredicted Bcc/DBcc instructions that used a shadow entry at EX. Among those hits, c51 counts the same entry present when leaving AG, c52 counts operands ready, c53 counts both and c54 counts both when leaving DC2. F3 counts as present. An older CCR writer blocks readiness for flag-dependent conditions. DBcc also waits for its counter register. These are candidates for earlier resolution, not measured savings.
+- c55 counts RAM line write data clocks without TA, excluding TS. This includes MOVE16. c34 counts a completed RAM push followed by exactly two idle CPU bus clocks then a RAM data line read. The gap may overlap useful work.
+
+`tests/timing/run.sh +STALLS=1` prints counters 50-63 per timed run.
+
+### Reading the bus counters
 
 - Pages 2-4 (except the machine-side pair) watch the CPU's own bus, before the store buffer: a request cycle there is a cycle the bus unit waits on that kind of access. A beat is one acked longword; a line fill is four beats, so ifetch beats / 4 = I-cache misses.
 - Engine idle cycles = cycles minus page 1 and page 0's last counter.

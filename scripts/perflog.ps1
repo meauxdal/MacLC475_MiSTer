@@ -20,7 +20,8 @@ param(
     [string]$MiSTer = 'mister-bedroom',
     [double]$Seconds = 0,
     [double]$Interval = 1.0,
-    [string]$Name = 'capture'
+    [string]$Name = 'capture',
+    [switch]$EarlyShadow
 )
 
 $repo   = Split-Path -Parent $PSScriptRoot
@@ -49,7 +50,9 @@ finally {
     if (Test-Path $csv) { $rows = (Get-Content $csv | Measure-Object -Line).Lines - 1 }
     Write-Host "Stopped: $rows samples in $csv"
     if ($rows -ge 3) {
-        $report = python (Join-Path $PSScriptRoot 'perf_report.py') $csv
+        $options = @()
+        if ($EarlyShadow) { $options += '--early-shadow' }
+        $report = python (Join-Path $PSScriptRoot 'perf_report.py') $csv @options
         $report | Out-File -Encoding utf8 $txt
         $report | Write-Host
         Write-Host "Report saved to $txt"

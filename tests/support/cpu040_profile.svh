@@ -11,6 +11,7 @@ bit profile_active = 0;
 integer profile_engine [string];
 integer profile_biu [string];
 integer profile_dc2_hold = 0, profile_wb_hold = 0;
+integer line_data_clocks = 0, line_write_beats = 0;
 
 // Instruction, RAM read/write, VRAM read/write. Count machine-bus occupancy.
 always @(posedge clk) begin : profile_count
@@ -18,6 +19,11 @@ always @(posedge clk) begin : profile_count
     if (nreset && $test$plusargs("PROFILE")) begin
         profile_cycles++;
         if (profile_active) begin
+            if (dut.cpu.cpu.biu.st.name() == "S_DATA" && !dut.cpu.c_rw_n &&
+                dut.cpu.c_siz == 2'b11 && dut.cpu.c_a[31:30] == 0) begin
+                line_data_clocks++;
+                if (!dut.cpu.c_ta_n) line_write_beats++;
+            end
             profile_engine[dut.cpu.cpu.dmu.e_st.name()]++;
             profile_biu[dut.cpu.cpu.biu.st.name()]++;
             if (dut.cpu.cpu.dmu.m2.r.v && !dut.cpu.cpu.dmu.adv_dc2) profile_dc2_hold++;
@@ -380,7 +386,7 @@ function automatic [29:0] mapped_of(input integer a);
 endfunction
 
 task automatic run_profile;
-    integer first_cycle, engine_total, biu_total;
+    integer first_cycle, engine_total, biu_total, first_line_wait, first_push_read;
     reg [30:0] mapped, rmw_mapped;
     integer backing_addr;
     integer first_beats [0:4], first_waits [0:4];
@@ -479,6 +485,10 @@ task automatic run_profile;
             profile_dc2_hold = 0; profile_wb_hold = 0;
             profile_active = 1;
             first_cycle = profile_cycles;
+            first_line_wait = dut.cpu.perf.cv[5];
+            first_push_read = dut.cpu.perf.cnt[34];
+            line_data_clocks = 0;
+            line_write_beats = 0;
 `ifdef RAM_SDRAM
             first_scan = scan_bursts; first_urgent = scan_urgent_clks;
 `endif
@@ -490,6 +500,14 @@ task automatic run_profile;
             end
             do @(negedge clk); while (dut.cpu_instruction_pc != profile_end[k]);
             profile_active = 0;
+`ifdef VRAM_SDRAM
+            if (dut.cpu.perf.cv[5] - first_line_wait != line_data_clocks - line_write_beats)
+                $fatal(1, "RAM line write wait counter mismatch in case %0d", k);
+            if (line_data_clocks)
+                $display("PROFILE: case %0d RAM line write beats=%0d extra data clocks=%0d push-gap-read=%0d",
+                         k, line_write_beats, line_data_clocks - line_write_beats,
+                         dut.cpu.perf.cnt[34] - first_push_read);
+`endif
             profile_case_cycles[k] = profile_cycles - first_cycle;
             if (k >= 17 && $test$plusargs("PROFILE_MMU") && dut.cpu.cpu.tc != 32'h0000C000)
                 $fatal(1, "PROFILE_MMU: TC is %h in case %0d", dut.cpu.cpu.tc, k);
