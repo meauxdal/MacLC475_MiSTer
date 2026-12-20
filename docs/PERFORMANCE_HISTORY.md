@@ -1,6 +1,6 @@
 # Performance work: what worked, what didn't, what's next
 
-Updated 2026-12-20 (A97 candidate on `devel`). Details in [AP68040_changelog.md](../AP68040_changelog.md).
+Updated 2026-12-20 (A97 on `devel`). Details in [AP68040_changelog.md](../AP68040_changelog.md).
 
 ## Goal and rules
 
@@ -29,6 +29,7 @@ Updated 2026-12-20 (A97 candidate on `devel`). Details in [AP68040_changelog.md]
 | A91 | SAME_SET_ST | 0.890 | 7.319 | .900 | .949 |
 | A92 | ALLOC_PRE | 0.889 | 7.328 | .898 | .952 |
 | A96 | AG restart | 0.892 | 7.321 | .905 | .951 |
+| A97 | earlier instruction fetch | 0.896 | 7.237 | .905 | .959 |
 
 A92 Speedometer ratios: Mono 0.943, Two 0.950, Four, Eight and Sixteen above 1.0 (colour average 1.004). Speedometer's CPU score was 1.40 through A51 and 1.03 from A84 on; the cause is not recorded here (the pacer, entries 3-4, holds instructions to their manual clocks). For reference, a real Q605 scores Graphics 1.00 and CPU 0.88.
 
@@ -69,7 +70,7 @@ Machine side:
 
 ## What's next (in order)
 
-1. **A97 instruction fetch (entry 41).** Dec 20 screenshots attributed to A96: Mono 7.321, Two 8.024, Four 8.615, Eight 9.941, Sixteen 12.790 s. Norton Branches .990, Instruction .792, Sort .934, Tree .915, Search .824. Compare those rows after fit. Use `--recovery` for A96/A97 (see PERF_COUNTERS.md).
+1. **A97 redirect recovery.** Capture three Mono and three Two runs with `--recovery` (see PERF_COUNTERS.md). Compare AG starvation by redirect source and queue occupancy. A97 colour times 7.237 / 7.961 / 8.573 / 9.890 / 12.735 s leave 330 / 327 ms to recover in Mono / Two.
 2. **Split A92's losses:** gate `ap_pre` (ap68040_dmu.sv ~1474) off while the fetch has a bus request pending, or build with EARLY_ST's fv-3 term off, to see which half moved Search and CBits.
 3. **Dirty writeback.** A95 profile-vsdram +SCAN=640 saw two idle clocks after 504 of 512 dirty store pushes. A95 board Mono and Two spent under 0.002% of clocks in these gaps with zero extra RAM line write data clocks. Revisit only for memory-heavy workloads.
 4. **Clean miss rows, the `ADDQ.L #1,(A1)` miss (FAST_RMW idea, mind the A81 crash), copy line 49 vs 45.4.**
