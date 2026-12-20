@@ -157,7 +157,7 @@ module ap68040_fetch
 	output logic        sn_inv_done,
 	output logic        sn_ihit,       // ... and removed a valid line (or the line buffer)
 	output logic [191:0] dbg_f,        // observation only (a system's logic analyser)
-	output logic   [3:0] dbg_sh_ready, dbg_sh_used,
+	output logic         dbg_sh_used,
 
 	// BIU client
 	output logic        b_req,
@@ -797,9 +797,7 @@ wire       rf0      = redir_any && (st == S_RUN) && !redir_npc[0] && !stop &&
                       !iatc_flush_page && !inv_busy && !sn_inv;
 assign     sh_use   = sh_hit && rf0;
 
-// Include F3, which can supply a redirect before the entry is installed.
-assign dbg_sh_ready = sh_v | ((f3_alt && f3_n != 0 && sh_blk == 0) ? (4'b1 << f3_ai) : 4'd0);
-assign dbg_sh_used  = sh_use ? (4'b1 << (f3m ? f3_ai : sh_e)) : 4'd0;
+assign dbg_sh_used = sh_use;
 
 assign c_raddr = inv_busy ? inv_i[CSB-1:0] : fa[CSH:4];
 

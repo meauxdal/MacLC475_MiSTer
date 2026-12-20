@@ -21,7 +21,8 @@ param(
     [double]$Seconds = 0,
     [double]$Interval = 1.0,
     [string]$Name = 'capture',
-    [switch]$EarlyShadow
+    [switch]$EarlyShadow,
+    [switch]$Recovery
 )
 
 $repo   = Split-Path -Parent $PSScriptRoot
@@ -52,6 +53,7 @@ finally {
     if ($rows -ge 3) {
         $options = @()
         if ($EarlyShadow) { $options += '--early-shadow' }
+        if ($Recovery) { $options += '--recovery' }
         $report = python (Join-Path $PSScriptRoot 'perf_report.py') $csv @options
         $report | Out-File -Encoding utf8 $txt
         $report | Write-Host

@@ -185,9 +185,6 @@ end endgenerate
 //----------------------------------------------------------------------------
 // the rest of wombat_cpu's ports
 //----------------------------------------------------------------------------
-// A line write needs TS and four data clocks. Count only extra data clocks.
-wire line_write_wait = cpu_bus_req && cpu_bus_write && c_siz == 2'b11 &&
-                       cpu_bus_addr[31:30] == 0 && debug_busy && !cpu_bus_ack;
 `ifdef VRAM_SDRAM
 // Last push TA, two idle clocks, then a RAM data line read's TS.
 reg [2:0] push_gap;
@@ -207,7 +204,7 @@ perf_counters perf (
 	.c_req(cpu_bus_req), .c_ack(cpu_bus_ack), .c_write(cpu_bus_write),
 	.c_instr(cpu_bus_instr), .c_line(c_siz == 2'b11), .c_addr(cpu_bus_addr),
 	.m_req(bus_req), .m_ack(bus_ack), .vram_ev(perf_vram_ev),
-	.shadow({line_write_wait, dbg_pev[62:58]}), .push_read(push_read),
+	.shadow(dbg_pev[63:58]), .push_read(push_read),
 	.trap(dbg_trap),
 	.xev(dbg_xev), .xev_clr(!nreset),
 	.row1(perf_rows[223:160]), .row2(perf_rows[159:128]),

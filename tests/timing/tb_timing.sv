@@ -174,7 +174,7 @@ task report;
                          sx[2*k+1][3] - sx[2*k][3], sx[2*k+1][4] - sx[2*k][4], sx[2*k+1][5] - sx[2*k][5],
                          sx[2*k+1][6] - sx[2*k][6], sx[2*k+1][7] - sx[2*k][7]);
             if (STALLS != 0)
-                $display("STALLS shadow %0d ag_target %0d ag_operands %0d ag_both %0d dc2_both %0d line_wr_wait %0d",
+                $display("STALLS shadow %0d restart %0d empty_shadow %0d empty_other %0d empty_dec %0d no_words %0d",
                          sx[2*k+1][8] - sx[2*k][8], sx[2*k+1][9] - sx[2*k][9], sx[2*k+1][10] - sx[2*k][10],
                          sx[2*k+1][11] - sx[2*k][11], sx[2*k+1][12] - sx[2*k][12], sx[2*k+1][13] - sx[2*k][13]);
             k = k + 1;

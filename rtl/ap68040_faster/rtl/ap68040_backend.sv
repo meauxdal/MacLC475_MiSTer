@@ -171,8 +171,7 @@ module ap68040_backend
 	// jump or return leaves EX guessed wrong, [3] the pacer holds EX this
 	// clock, [4] AG holds this clock for a register an older uop writes
 	output logic   [4:0] dbg_bp,
-	input  logic   [3:0] dbg_sh_ready, dbg_sh_used,
-	output logic   [4:0] dbg_early,
+	output logic        dbg_restart,
 	output logic        fetch_stop      // no new instruction fetches: stopped
                                         // (STOP) or halted
 );
@@ -360,7 +359,10 @@ assign ain_s   = sk_v ? sk_s : in_s;
 // offered is the routine's first: AG loads it as the last write lands, and
 // reads its operands in the next cycle)
 wire   xw_last = (xw_ph == 3'd3 && !xi_f7) || (xw_ph == 3'd5);
-assign in_rdy  = (SKID ? !sk_v : !stall_ag) && !flush && !stopped && !eredir_pend &&
+// WB already killed the younger stages. After an EX redirect D2 can
+// supply the target during the registered flush unless WB redirected again.
+wire restart_ag = !SKID && flush && eredir_pend && !fe_flush_q;
+assign in_rdy  = (SKID ? !sk_v : !stall_ag) && ((!flush && !eredir_pend) || restart_ag) && !stopped &&
                  !(exc_pend && !xw_last) && !agr_q;
 // (the back-file writes of the routine's operands take several cycles
 // after the flush: the sequencer must not issue from the old stream, which
@@ -1507,38 +1509,17 @@ assign dbg_bp = {ag_interlock && !stall_dc1,
                  adv_ex && pf_cond && ex_mispred,
                  adv_ex && pf_cond};
 
-// Follow the entries present when the branch left AG and DC2. A slot
-// goes invalid on reuse. Mask on stalls too, so a refill cannot inherit
-// the old slot's age. Only count the entry actually used at EX.
-logic [3:0] sh_d1, sh_d2, sh_ex, sh_late;
-logic       ok_d1, ok_d2, ok_ex, ok_late;
-wire ex_cc_pending = ex_v && (|ex_u.ccr_we || ex_u.op == OP_RTE ||
-                             (ex_s.v && |ex_s.ccr_we));
-wire ag_cc_pending = ex_cc_pending ||
-                     (dc1_v && (|dc1_u.ccr_we || dc1_u.op == OP_RTE || (dc1_s.v && |dc1_s.ccr_we))) ||
-                     (dc2_v && (|dc2_u.ccr_we || dc2_u.op == OP_RTE || (dc2_s.v && |dc2_s.ccr_we)));
-wire ag_ready = (!ag_cc_pending || ag_u.cond < 2) &&
-                (ag_u.op != OP_DBCC || !pend_w(ag_u.b_reg));
-wire dc2_ready = (!ex_cc_pending || dc2_u.cond < 2) &&
-                 (dc2_u.op != OP_DBCC || !ex_v ||
-                  (!(ex_u.d_v && ex_u.d_reg == dc2_u.b_reg) &&
-                   !(ex_s.v && ex_s.d_v && ex_s.d_reg == dc2_u.b_reg)));
-wire early_hit = |(sh_ex & dbg_sh_used);
+assign dbg_restart = restart_ag && in_rdy && in_v;
+// synthesis translate_off
+logic [31:0] restart_pc;
 always_ff @(posedge clk) begin
-	sh_d1   <= adv_ag  ? dbg_sh_ready : sh_d1 & dbg_sh_ready;
-	sh_d2   <= (adv_dc1 ? sh_d1 : sh_d2) & dbg_sh_ready;
-	sh_ex   <= (adv_dc2 ? sh_d2 : sh_ex) & dbg_sh_ready;
-	sh_late <= adv_dc2 ? dbg_sh_ready : sh_late & dbg_sh_ready;
-	if (adv_ag)  ok_d1   <= ag_ready;
-	if (adv_dc1) ok_d2   <= ok_d1;
-	if (adv_dc2) begin
-		ok_ex   <= ok_d2;
-		ok_late <= dc2_ready;
-	end
-	dbg_early <= (nreset && dbg_bp[1] && |dbg_sh_used) ?
-	             {ok_late && |(sh_late & dbg_sh_used), ok_ex && early_hit,
-	              ok_ex, early_hit, 1'b1} : 5'd0;
+	if (ex_go) restart_pc <= ex_next;
+	if (nreset && dbg_restart &&
+	    (ag_v || dc1_v || dc2_v || ex_v || wb_v || kill_now ||
+	     !in_u.first || in_u.pc != restart_pc))
+		$fatal(1, "Invalid AG restart at %h, expected %h", in_u.pc, restart_pc);
 end
+// synthesis translate_on
 // (BRA and BSR reach EX as a Bcc that is always taken: their figure, 2,
 // has no shorter case -- only a true Bcc's 3 and a DBcc's 4 do)
 wire        pace_br   = (ex_u.br == BR_COND) && ((ex_u.op == OP_BCC && ex_u.tmin == 6'd3) || ex_u.op == OP_DBCC);
@@ -2585,7 +2566,7 @@ dc1_a1  <= ag_s.agop ? ag1_val :
 			ag_v <= 1'b0; dc1_v <= 1'b0; dc2_v <= 1'b0; ex_v <= 1'b0; wb_v <= 1'b0;
 			eredir_pend <= 1'b0;
 		end
-		else begin
+		if (!flush || restart_ag) begin
 			// D2 (or the skid) -> AG
 			if (!stall_ag) ag_v <= ain_v && !stopped && !halted && !agr_go && !agr_q;
 			if (ag_take && ain_v) begin
@@ -2678,7 +2659,7 @@ assign pst_st   = halted ? 4'h5 : stopped ? 4'hD : xstk ? 4'hF :
 always_ff @(posedge clk) begin
 	// a captured EX writer stays captured while it is in EX
 	if (adv_ex) begin cap_b <= 1'b0; cap_x <= 1'b0; end
-	if (!flush && !stall_ag && ain_v && !stopped) begin
+	if ((!flush || restart_ag) && !stall_ag && ain_v && !stopped) begin
 		logic [31:0] b, x;
 		logic        cb, cx, eb, ex;
 		logic  [3:0] wb, wx;
@@ -2773,7 +2754,7 @@ always_ff @(posedge clk) begin
 	end
 	// the second slot's operand A: read as the pair enters AG, with that
 	// cycle's AG writes and EX writes laid over it; then EX's writes
-	if (!flush && !stall_ag && ain_v && !stopped) begin
+	if ((!flush || restart_ag) && !stall_ag && ain_v && !stopped) begin
 		logic [31:0] v;
 		logic  [4:0] r;
 		r = ain_s.a_reg;

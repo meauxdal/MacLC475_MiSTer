@@ -1109,6 +1109,11 @@ LC 475's RAM timing; the estimate noted above is 10 (4-2-2-2).
 - **Sim (tests/timing):** SUITE=3 2,472 redirects: found 1,929, on its way 103, waiting 195, nothing held 195, dropped chunks 121; SUITE=4 458: found 136, nothing held 292, dropped chunks 261; profile-sdram 156: found 155; all PASS.
 - **Cost:** about 45 flops and two 31-bit compares, estimated 40-60 ALMs; not checked in a fit report.
 
+## 40. AG takes the target during the backend flush (A96)
+
+- After an EX redirect, WB kills the younger stages before its registered flush. With SKID off and no new front-end flush, AG can accept the first target uop in that clock. The operand reads follow the same enable. Simulation checks the PC and that the old stages are empty.
+- Timing sets 1-5 (+SB=1 +WAITS=2 +BWAITS=1) vs A95: no slower rows. Sort partition 26576 -> 26198 clocks cold, 26117 -> 25700 warm and dirty. Smoke, LC040, MMU and machine passed. Board results pending.
+
 ## Considered, not done: the decoded shadow path (both Bcc paths decoded)
 
 - **Documented:** MC68040UM 1.x, 10.5: the 68040 fetches and decodes both

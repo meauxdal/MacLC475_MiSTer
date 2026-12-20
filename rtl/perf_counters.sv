@@ -74,7 +74,7 @@ module perf_counters (
 	input      [31:0] c_addr,
 	input             m_req, m_ack,
 	input      [11:0] vram_ev,         // vram_ddr3 event strobes, pages 5-6
-	input       [5:0] shadow,          // RAM line write wait and dbg_pev[62:58]
+	input       [5:0] shadow,          // redirect recovery, dbg_pev[63:58]
 	input             push_read,       // SDRAM only: a RAM read two idle clocks after a push
 	input     [255:0] trap,            // ap68040 dbg_trap: read as 42-49
 	input      [92:0] xev,             // ap68040 dbg_xev: the exception recorder
@@ -159,9 +159,8 @@ end endgenerate
 // the DDR3 accepting the fill, 61 the fill's data beats, 62 of 58: a write
 // to the line queued, 63 of 61: another line's fill tail (the scanline DMA
 // wait is counter 34).  With VRAM in the SDRAM (vram_ddr3 not built, those
-// strobes zero): 58 conditional shadow hits, 59 entry available at AG,
-// 60 operands ready at AG, 61 both at AG, 62 both at DC2 (all subsets
-// of 58), 63 RAM line write clocks waiting after TS.
+// strobes zero): 58 shadow loads, 59 AG restarts, 60-62 empty issue slots
+// after shadow, other backend and decoder redirects, 63 with no words ready.
 `ifdef VRAM_SDRAM
 wire [5:0] vw = shadow;
 `else

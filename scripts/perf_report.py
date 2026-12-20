@@ -8,7 +8,7 @@
 #      docs/PERF_COUNTERS.md.
 #
 #   python scripts/perf_report.py capture.csv [--from S --to S]
-#                                 [--metric NAME] [--no-timeline] [--early-shadow]
+#                                 [--metric NAME] [--no-timeline] [--early-shadow | --recovery]
 #
 # The window search marks samples whose --metric rate (default vram, VRAM read
 # plus write beats) is over 4x the capture's median, and takes the longest
@@ -130,7 +130,7 @@ def find_window(ds, name):
     return best
 
 
-def report(ds, lo, hi, early_shadow=False):
+def report(ds, lo, hi, early_shadow=False, recovery=False):
     win = [d for _, d in ds[lo:hi]]
     out = [d for _, d in ds[:lo] + ds[hi:] if d[0]]
     tot = [sum(c) for c in zip(*win)]
@@ -143,7 +143,11 @@ def report(ds, lo, hi, early_shadow=False):
     print("\n%-16s %14s %14s %14s" % ("counter", "window total", "window /s",
                                      "idle /s"))
     names = NAMES.copy()
-    if early_shadow:
+    if recovery:
+        names[34] = "push_gap_read"
+        names[50:56] = ["shadow_load", "ag_restart", "empty_shadow", "empty_other",
+                        "empty_dec", "no_words"]
+    elif early_shadow:
         names[34] = "push_gap_read"
         names[50:56] = ["cond_sh_hit", "ag_target", "ag_operands", "ag_both",
                         "dc2_both", "line_wr_wait"]
@@ -180,7 +184,7 @@ def report(ds, lo, hi, early_shadow=False):
         print("  RAM single read cycles / read      %.2f" % (sc / sb))
     if vr:
         print("  VRAM read cycles / beat  %.2f" % (g("vram_rd_cyc") / vr))
-    if vr and g("v_fill") and not early_shadow and not shadow_counts(g):
+    if vr and g("v_fill") and not (early_shadow or recovery) and not shadow_counts(g):
         f = g("v_fill")
         print("  VRAM read waits in vram_ddr3, clocks per fill: idle %.1f "
               "(queued write to the line %.1f), write drain %.1f, DDR3 accept "
@@ -209,7 +213,7 @@ def report(ds, lo, hi, early_shadow=False):
               % tuple(1000 * x / max(g("retired"), 1) for x in
                       (bc, g("br_cond_wrong") + g("br_other_wrong"), g("d_redir"))))
         if rd:
-            print("  refill clocks / redirect (all kinds, incl. exceptions) %.1f"
+            print("  refill clocks (incl. exceptions) / (wrong guesses + decoder redirects) %.1f"
                   % (g("refill_cyc") / rd))
         print("  share of clocks: refill %.1f%%, pacer hold %.1f%%, AG register wait %.1f%%, "
               "load behind store %.1f%%" % tuple(100 * g(n) / cyc for n in
@@ -217,7 +221,20 @@ def report(ds, lo, hi, early_shadow=False):
     # c50-c55 with VRAM in the SDRAM (no VRAM fills from vram_ddr3): what a
     # wrong guess's redirect found in the fetch's shadow (perf_counters 58-63)
     sr = g("vw_idle")
-    if early_shadow:
+    if recovery:
+        loads, restarts, shadow, other, dec, empty = tot[50:56]
+        total = shadow + other + dec
+        print("  shadow loads %d, AG restarts %d (%.3f per 100 clocks)" %
+              (loads, restarts, 100 * restarts / cyc))
+        print("  AG ready without a uop through first decode: %.3f%% of clocks "
+              "(shadow %.3f%%, other backend %.3f%%, decoder %.3f%%)" %
+              tuple(100 * x / cyc for x in (total, shadow, other, dec)))
+        if empty > total:
+            print("  check recovery counter layout or window edges (no_words exceeds empty slots)")
+        else:
+            print("  of these slots, no queued words: %d, words present: %d" %
+                  (empty, total - empty))
+    elif early_shadow:
         hits, target, operands, ag, dc2, waits = tot[50:56]
         if not (ag <= min(target, operands) and max(target, operands, dc2) <= hits
                 and target + operands - ag <= hits and hits <= g("br_cond_wrong")):
@@ -254,8 +271,9 @@ def main():
     ap.add_argument("--metric", default="vram",
                     help="window search rate: vram or a counter name")
     ap.add_argument("--no-timeline", action="store_true")
-    ap.add_argument("--early-shadow", action="store_true",
-                    help="decode A95 SDRAM counters 58-63 (early shadow and RAM writes)")
+    layout = ap.add_mutually_exclusive_group()
+    layout.add_argument("--early-shadow", action="store_true", help="A95 early shadow and RAM writes")
+    layout.add_argument("--recovery", action="store_true", help="A96 SDRAM redirect recovery")
     a = ap.parse_args()
 
     rows = load(a.csv)
@@ -276,7 +294,7 @@ def main():
         if hi == lo:
             print("\nno busy stretch found (all idle?); give --from/--to")
             return
-    report(ds, lo, hi, a.early_shadow)
+    report(ds, lo, hi, a.early_shadow, a.recovery)
 
 
 if __name__ == "__main__":

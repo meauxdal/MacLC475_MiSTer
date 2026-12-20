@@ -1,6 +1,6 @@
 # Performance work: what worked, what didn't, what's next
 
-Updated 2026-12-19 (A95 diagnostics on `devel`). Detail for every CPU change lives in [AP68040_changelog.md](../AP68040_changelog.md) (entry numbers below); this file is the short version.
+Updated 2026-12-20 (A96 candidate on `devel`). Details in [AP68040_changelog.md](../AP68040_changelog.md).
 
 ## Goal and rules
 
@@ -68,9 +68,9 @@ Machine side:
 
 ## What's next (in order)
 
-1. **Early shadow availability.** A94 (8a1b9aa) fixed the SCC override. Three Mono and three 2-bit runs each found 75.7% of conditional wrong guesses in the shadow at EX. Refill cost 17.83% and 16.46% of clocks respectively. A95 measures whether both the entry and operands were ready earlier. In timing suite 5's cold sort partition (+SB=1 +WAITS=2 +BWAITS=1), 1,005 of 1,010 hits had the entry at AG, none had operands ready there. Measure both modes on hardware before changing branch handling.
+1. **A96 AG restart (entry 40).** A95's three Mono and three Two runs put early AG or DC2 resolution at only 0.25-0.28% potential savings each. Instead A96 accepts a ready target during the backend flush. Fit and compare Norton Sort, Tree, Branches and all five Speedometer modes. Use `--recovery` for A96 (see PERF_COUNTERS.md).
 2. **Split A92's losses:** gate `ap_pre` (ap68040_dmu.sv ~1474) off while the fetch has a bus request pending, or build with EARLY_ST's fv-3 term off, to see which half moved Search and CBits.
-3. **Dirty writeback.** A95 profile-vsdram +SCAN=640 had zero extra CPU data clocks on 26,624 RAM line write beats (cases 22-24). The two idle clocks between push and next RAM data line read occurred 504 times in 512 dirty store iterations, zero in the dirty read and setup controls. Check c34 on hardware before trying earlier allocation. Preserve arbitration, kill and push-error handling.
+3. **Dirty writeback.** A95 profile-vsdram +SCAN=640 saw two idle clocks after 504 of 512 dirty store pushes. A95 board Mono and Two spent under 0.002% of clocks in these gaps with zero extra RAM line write data clocks. Revisit only for memory-heavy workloads.
 4. **Clean miss rows, the `ADDQ.L #1,(A1)` miss (FAST_RMW idea, mind the A81 crash), copy line 49 vs 45.4.**
 5. **Room for the decoded shadow:** compile `perf_counters` out of play builds (848 ALMs); `iosb` (5,866 ALMs) has not been examined. This is only worth it if steps 1-4 leave Mono and Two short.
 

@@ -46,6 +46,13 @@ Four rows of hex. Rows 1, 3 and 4 hold two counters each (left, right); row 2 is
 | c48 | `ag_dep` | clocks AG waits for a register an older uop writes |
 | c49 | `st_ld_wait` | clocks a load in DC2 waits for an older store to its bytes (or for the data RAM write ahead of it) |
 
+### A96 SDRAM capture
+
+Use `perflog.ps1 -Recovery` or `python scripts/perf_report.py capture.csv --recovery` with `MACLC475_SCC_DIAG` off.
+
+- c50 counts shadow loads. c51 counts target uops accepted into AG during the backend flush after an EX redirect. Restarts can overlap other work.
+- c52-54 count clocks with AG ready but no uop after a shadow load, another backend redirect or a decoder redirect respectively. The window starts after the redirect and includes the first D1 record push. A new redirect replaces it and a front-end flush without a redirect cancels it. c55 counts the subset with no words queued. c34 retains A95's push gap count.
+
 ### A95 SDRAM capture
 
 Use `perflog.ps1 -EarlyShadow` or `python scripts/perf_report.py capture.csv --early-shadow`. Omit this option for A94. Leave `MACLC475_SCC_DIAG` undefined.
