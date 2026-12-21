@@ -1,6 +1,6 @@
 # Performance work: what worked, what didn't, what's next
 
-Updated 2026-12-20 (A96 RTL restored on `devel`). Details in [AP68040_changelog.md](../AP68040_changelog.md).
+Updated 2026-12-20 (A98 simulation on `devel`, A96 board baseline). Details in [AP68040_changelog.md](../AP68040_changelog.md).
 
 ## Goal and rules
 
@@ -71,9 +71,10 @@ Machine side:
 ## What's next (in order)
 
 1. **Check A96 stability.** A97 faulted on close after three Mono and three Two runs and a save. MacsBug found a corrupt free master pointer list. Repeat on A96 and check the heap before saving and before closing. The cause is unknown.
-2. **Split A92's losses:** gate `ap_pre` (ap68040_dmu.sv ~1474) off while the fetch has a bus request pending, or build with EARLY_ST's fv-3 term off, to see which half moved Search and CBits.
-3. **Dirty writeback.** A95 profile-vsdram +SCAN=640 saw two idle clocks after 504 of 512 dirty store pushes. A95 board Mono and Two spent under 0.002% of clocks in these gaps with zero extra RAM line write data clocks. Revisit only for memory-heavy workloads.
-4. **Clean miss rows, the `ADDQ.L #1,(A1)` miss (FAST_RMW idea, mind the A81 crash), copy line 49 vs 45.4.**
-5. **Room for the decoded shadow:** compile `perf_counters` out of play builds (848 ALMs); `iosb` (5,866 ALMs) has not been examined. This is only worth it if steps 1-4 leave Mono and Two short.
+2. **A98 direct predecode.** Check fit and the I-cache to predecode ROM path. Compare Norton and the same Speedometer sequence against A96. Sort improved 1.5-1.6% in simulation.
+3. **Split A92's losses:** gate `ap_pre` (ap68040_dmu.sv ~1474) off while the fetch has a bus request pending, or build with EARLY_ST's fv-3 term off, to see which half moved Search and CBits.
+4. **Dirty writeback.** A95 profile-vsdram +SCAN=640 saw two idle clocks after 504 of 512 dirty store pushes. A95 board Mono and Two spent under 0.002% of clocks in these gaps with zero extra RAM line write data clocks. Revisit only for memory-heavy workloads.
+5. **Clean miss rows, the `ADDQ.L #1,(A1)` miss (FAST_RMW idea, mind the A81 crash), copy line 49 vs 45.4.**
+6. **Room for the decoded shadow:** compile `perf_counters` out of play builds (848 ALMs); `iosb` (5,866 ALMs) has not been examined. This is only worth it if steps 1-5 leave Mono and Two short.
 
 Untested by sim: ALLOC_PRE's kill paths and the BIU not granting at the TA; SAME_SET_ST's TCI/bus-error restore. A92's timing report has not been reviewed (watch `b_req`/`b_breq` from DC2/m3/m4 registers).

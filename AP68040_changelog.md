@@ -1123,6 +1123,11 @@ LC 475's RAM timing; the estimate noted above is 10 (4-2-2-2).
 - Timing suites 1-5 vs A96 (+SB=1 +WAITS=2 +BWAITS=1): 193 warm rows unchanged, 152 cold faster, eight slower (up to 16 clocks on A-line trap/RTE). Suite 7 cold 8K stream 9721 -> 8697 clocks, warm 8277 -> 8128. Warm branch chains improved at all four offsets with these waits. At zero waits offset 0 slowed 2565 -> 2692 clocks.
 - Board: Mono 7.321 -> 7.237 s, Two 8.024 -> 7.961 s. Norton Video .951 -> .959, Lines .784 -> .798, CBits S/M .801 -> .811. CPU unchanged except Search .824 -> .822.
 
+## 42. Start predecode on an instruction cache hit (A98)
+
+- With half-line fetch and BTIC off, a hit feeds the predecode ROM directly when F2 is empty. A stalled F3 repeats its ROM address. Fill and bus timing remain as in A96.
+- Timing suites 1-5 and 7 vs A96 (+SB=1 +WAITS=2 +BWAITS=1), excluding empty markers: 51 of 193 warm rows faster, two dirty victim rows one clock slower. Four cold regressions, worst +25 clocks on sequential not-taken BNE.S. Sort partition 26198 -> 25776 clocks after cache clear and 25700 -> 25323 warm dirty. LEA/JMP 259 -> 227 over 32 jumps. Suite 7 warm branch chains save 63-64 clocks at all offsets with these waits and at zero waits.
+
 ## Considered, not done: the decoded shadow path (both Bcc paths decoded)
 
 - **Documented:** MC68040UM 1.x, 10.5: the 68040 fetches and decodes both

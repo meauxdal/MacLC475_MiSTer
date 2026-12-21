@@ -315,13 +315,14 @@ pdw_t         f3_r [FW];       // the table's words for f3_w
 pd_t          f3_p [FW];
 logic         f3_f, f3_d, f3_a;
 logic [FW-1:0] f3_b;
-logic [FW-1:0] f3_s;           // s1_dec(f3_w[i]).v, decoded in F2
+logic [FW-1:0] f3_s;           // second-slot marks for the ROM input
 // (each word's s1_dec a named result: Vivado 2023.2 synthesizes the
 // member of a function call's result, `s1_dec(w).v`, as a constant 0 --
 // f3_s_reg removed, no second-slot word ever marked, dual issue off on
 // the board while every simulator paired)
 s1_t          f2_s1 [FW];
-always_comb for (int i = 0; i < FW; i++) f2_s1[i] = s1_dec(f2_w[i]);
+logic [15:0] pd_in [FW];
+always_comb for (int i = 0; i < FW; i++) f2_s1[i] = s1_dec(pd_in[i]);
 // a second-slot load's kind, for S1_LDMASK: 0 MOVE (Ay),Dx, 1 MOVEA.L (Ay),Ax,
 // 2 ADD/SUB/AND/OR/CMP (Ay),Dx, 3 TST (Ay)
 function automatic logic [1:0] s1_ldk(input s1_t s);
@@ -349,7 +350,7 @@ genvar gp;
 generate
 	// (a table per pair of words: it has two reads)
 	for (gp = 0; gp < FW / 2; gp++) begin : g_pdrom
-		ap68040_pdrom pdrom (.clk(clk), .a0(f2_w[2*gp][15:3]), .a1(f2_w[2*gp+1][15:3]),
+		ap68040_pdrom pdrom (.clk(clk), .a0(pd_in[2*gp][15:3]), .a1(pd_in[2*gp+1][15:3]),
 		                     .q0(f3_r[2*gp]), .q1(f3_r[2*gp+1]));
 	end
 	for (gp = 0; gp < FW; gp++) begin : g_pd
@@ -771,6 +772,13 @@ wire [4:0] keep_w   = cnt - {2'b00, consume};
 assign     f3_go    = !HL || f3_alt || ({1'b0, keep_w} + {3'd0, f3_n} <= 6'(QN));
 // (a shadow chunk in F3 goes to its entry, never into the queue)
 assign     f3_q     = f3_go && !f3_alt;
+// An empty F2 lets a cache hit address the predecode ROM directly.
+// A stalled F3 has neither F1 nor F2 behind it. Repeat its ROM address
+// without putting the decoder's consume count on the address path.
+wire direct_pd = HL && !BTIC && f2_n == 0;
+always_comb for (int i = 0; i < FW; i++)
+	pd_in[i] = direct_pd && f1_v ? x_w[FWL'(f1_o + FWL'(i))] :
+	           f2_n != 0 ? f2_w[i] : f3_w[i];
 // target words wait for room as a fetch would (F0 waits behind them)
 wire       tj_go    = tj_v && f3_go && ({1'b0, cnt} + inflight0 <= 6'(QN - 2));
 // a snooped invalidation goes first (the snooper has priority, 4.5)
@@ -985,7 +993,7 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 			f3_ai  <= f2_ai;
 			f3_f  <= f2_f; f3_d <= f2_d; f3_a <= f2_a;
 			f3_b  <= f2_b; f3_t <= f2_t;
-			for (int i = 0; i < FW; i++) f3_w[i] <= f2_w[i];
+			for (int i = 0; i < FW; i++) f3_w[i] <= pd_in[i];
 			for (int i = 0; i < FW; i++)
 				f3_s[i] <= f2_s1[i].v && (f2_s1[i].ld ? S1_CLASSES[2] && S1_LDMASK[s1_ldk(f2_s1[i])] :
 				                          f2_s1[i].agop ? S1_CLASSES[1] : S1_CLASSES[0]);
@@ -1079,29 +1087,33 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 		end
 
 		//------------------------------------------------------------------
-		// F1: a hit goes to F2; anything else to the miss engine, and F0
-		// rolls back to the missed address
+		// F1: deliver hits in order. A shadow cannot move the return stack.
 		//------------------------------------------------------------------
-		if (f1_adlv) begin
-			f2_n    <= f1_nsq;
-			for (int i = 0; i < FW; i++) f2_w[i] <= x_w[FWL'(f1_o + FWL'(i))];
-			f2_f <= 1'b0; f2_d <= 1'b0; f2_a <= 1'b0;
-			f2_alt <= 1'b1;
-			f2_ai  <= f1_ai;
-			// a plain branch the BTB takes in it: its words end there, flagged,
-			// and the stream would go on at its target (calls and returns,
-			// which move the fetch's return stack, are left to D1)
-			if (f1_bt && f1_bkind == 2'd0) begin
-				f2_n <= f1_ntk;
-				f2_b <= FW'(1) << (f1_ntk - 3'd1);
-				f2_t <= f1_btgt;
+		if (f1_adlv || f1_deliver) begin
+			logic take;
+			logic [30:0] t;
+			logic [FW-1:0] flags;
+			take = f1_bt && (f1_alt ? f1_bkind == 2'd0 : !(f1_bkind == 2'd2 && fras_n == 4'd0));
+			t = (f1_bkind == 2'd2) ? fras[fras_tp] : f1_btgt;
+			flags = take ? FW'(1) << (f1_ntk - 3'd1) : '0;
+			if (direct_pd) begin
+				f3_n <= take ? f1_ntk : f1_nsq;
+				f3_alt <= f1_alt;
+				f3_ai <= f1_ai;
+				f3_f <= 1'b0; f3_d <= 1'b0; f3_a <= 1'b0;
+				f3_b <= flags;
+				f3_t <= t;
 			end
-		end
-		else if (f1_deliver) begin
-			f2_n    <= f1_nsq;
-			for (int i = 0; i < FW; i++) f2_w[i] <= x_w[FWL'(f1_o + FWL'(i))];
-			f2_f <= 1'b0; f2_d <= 1'b0; f2_a <= 1'b0;
-			if (f1_bt && !(f1_bkind == 2'd2 && fras_n == 4'd0)) begin
+			else begin
+				f2_n <= take ? f1_ntk : f1_nsq;
+				for (int i = 0; i < FW; i++) f2_w[i] <= x_w[FWL'(f1_o + FWL'(i))];
+				f2_alt <= f1_alt;
+				f2_ai <= f1_ai;
+				f2_f <= 1'b0; f2_d <= 1'b0; f2_a <= 1'b0;
+				f2_b <= flags;
+				f2_t <= t;
+			end
+			if (take && !f1_alt) begin
 				// a predicted taken branch ends in this chunk: the words up
 				// to its last, that one flagged; F0 goes to the target (a
 				// return's from the stack) and its sequential fetch of this
@@ -1110,15 +1122,13 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 				// (where D1 looks for a companion), the rest go to F2 next
 				// (or once there is room), and F0 to the long word after
 				// them; without, the first fetch at the target fills them
-				logic [30:0] t;
-				logic        tu, one;
-				t   = (f1_bkind == 2'd2) ? fras[fras_tp] : f1_btgt;
+				logic tu, one;
 				tu  = tw_hit && f1_bkind != 2'd2;
 				one = (f1_ntk == 3'd1);
-				f2_n <= (one && tu) ? 3'd2 : f1_ntk;
-				f2_b <= FW'(1) << (f1_ntk - 3'd1);
-				if (one && tu) f2_w[1] <= t[0] ? tw_lw[15:0] : tw_lw[31:16];
-				f2_t <= t;
+				if (one && tu) begin
+					f2_n <= 3'd2;
+					f2_w[1] <= t[0] ? tw_lw[15:0] : tw_lw[31:16];
+				end
 				// (F0's sequential chunk of this clock is dropped; a shadow
 				// chunk is not the stream's and goes on)
 				if (!alt_go) begin f1_v <= 1'b0; f1_btok <= 1'b0; end
