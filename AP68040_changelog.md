@@ -1115,7 +1115,9 @@ LC 475's RAM timing; the estimate noted above is 10 (4-2-2-2).
 - Timing sets 1-5 (+SB=1 +WAITS=2 +BWAITS=1) vs A95: no slower rows. Sort partition 26576 -> 26198 clocks cold, 26117 -> 25700 warm and dirty. Smoke, LC040, MMU and machine passed.
 - Board: Norton CPU .905, Branches .990, Instruction .792, Sort .934, Tree .915, Search .824.
 
-## 41. Instruction fetch takes TA directly and restarts on fill completion (A97)
+## 41. Instruction fetch takes TA directly and restarts on fill completion (A97, reverted)
+
+- Restored A96 RTL after a Speedometer heap failure on A97. Cause unknown. Kept timing suite 7 and the profile counter checks.
 
 - Fetch uses the BIU's same-clock read data and successful termination. Errors still arrive registered. A live cacheable fill starts F0 on the final beat. The burst wraps to a long word outside the requested suffix, so F1 uses only words written earlier.
 - Timing suites 1-5 vs A96 (+SB=1 +WAITS=2 +BWAITS=1): 193 warm rows unchanged, 152 cold faster, eight slower (up to 16 clocks on A-line trap/RTE). Suite 7 cold 8K stream 9721 -> 8697 clocks, warm 8277 -> 8128. Warm branch chains improved at all four offsets with these waits. At zero waits offset 0 slowed 2565 -> 2692 clocks.

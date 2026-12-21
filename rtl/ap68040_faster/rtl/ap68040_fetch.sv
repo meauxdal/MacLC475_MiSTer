@@ -778,12 +778,7 @@ wire       tj_go    = tj_v && f3_go && ({1'b0, cnt} + inflight0 <= 6'(QN - 2));
 // could not take a BTB hit, ran on past the branch and was redirected by the
 // decoder -- with half-line fetches a short loop got far enough ahead to
 // meet that every fourth turn in the queue)
-// Start the lookup as a successful fill validates its way. The burst
-// wraps, so its last write precedes the requested long word in the line
-// or wraps to the other half. F1 never consumes that RAM collision.
-wire       fill_f0  = (st == S_FILL) && busy && b_done && !stale && m_alloc &&
-                      !m_vclr && b_rvalid && !b_rtci && !ic_inv && !iatc_flush_all && !iatc_flush_ng;
-wire       f0_go_s  = (st == S_RUN || fill_f0) && !odd && !stop && !redir_any &&
+wire       f0_go_s  = (st == S_RUN) && !odd && !stop && !redir_any &&
                       !iatc_flush_page && !inv_busy && !sn_inv && room && (bt_room || !HL);
 // SHADOW: a request takes F0 in a slot the stream does not need: F1 drops
 // F0's fetch this clock (f1_btk), the stream would not fetch, or the queue
@@ -796,13 +791,6 @@ assign     alt_go   = SHADOW && HL && ap_v[0] && (st == S_RUN) && !stop && !redi
                       !iatc_flush_page && !inv_busy && !sn_inv && room &&
                       (f1_btk || !f0_go_s || cnt >= 5'd4);
 wire       f0_go    = f0_go_s && !alt_go;
-// synthesis translate_off
-always_ff @(posedge clk)
-	if (nreset && fill_f0 && f0_go &&
-	    (fa != m_la || b_rbeat != m_pa[3:2] - 2'd1 ||
-	     !m_got[m_pa[3:2]] || (HL && !m_pa[2] && !m_got[{m_pa[3], 1'b1}])))
-		$fatal(1, "Fetch before requested words arrived at %h", fa);
-// synthesis translate_on
 // the redirect's clock as its target's F0 (the queue and the target list
 // are emptied by the redirect itself: there is room)
 wire       rf0      = redir_any && (st == S_RUN) && !redir_npc[0] && !stop &&
