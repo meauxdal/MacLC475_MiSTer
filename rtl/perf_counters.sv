@@ -234,16 +234,23 @@ wire [31:0] xr_word = xr_q[32 * xr_k +: 32];
 wire [31:0] snapshot [0:63];
 wire [63:0] select_word = 64'd1 << rd_idx[5:0];
 wire [31:0] selected;
+genvar k;
 generate
-	for (g = 0; g < N; g = g + 1) assign snapshot[g] = cnt[g];
+	for (g = 0; g < N; g = g + 1) begin : g_snapshot
+		assign snapshot[g] = cnt[g];
+	end
 	for (g = 0; g < 8; g = g + 1) begin : g_trap
 		assign snapshot[42 + g] = trap[32*g +: 32];
 		assign snapshot[50 + g] = cx[g];
 	end
-	for (g = 0; g < 6; g = g + 1) assign snapshot[58 + g] = cv[g];
+	for (g = 0; g < 6; g = g + 1) begin : g_recovery
+		assign snapshot[58 + g] = cv[g];
+	end
 	for (g = 0; g < 32; g = g + 1) begin : g_data
 		wire [63:0] column;
-		for (genvar k = 0; k < 64; k = k + 1) assign column[k] = snapshot[k][g];
+		for (k = 0; k < 64; k = k + 1) begin : g_word
+			assign column[k] = snapshot[k][g];
+		end
 		assign selected[g] = |(column & select_word);
 	end
 endgenerate
