@@ -180,17 +180,9 @@ module ap68040_dmu
 	// Silicon's kit 2 rows have a store miss cost what a load miss does.
 	// MC68040UM 4.4.2, 4.6.1.  0: answered at the last beat (FAST_STDONE).
 	parameter bit          EARLY_ST = 1,
-	// An unlocked read-modify-write's miss (FAST_RMW) in a copyback page is
-	// answered at the beat that brings its long word, as a load is
-	// (EARLY_LD), not at the fill's last beat: its write then goes into the
-	// line read buffer from WB as an early store's does (wb_lbm), and the
-	// line is installed dirty at the last beat.  No load is answered from
-	// the buffer meanwhile (lb_ok).  Silicon's kit 2 ADDQ.L #1,(A1) miss
-	// rows cost about what a load miss does.  0: answered at the last beat.
-	// Off: on hardware (A81) it corrupted the Mac OS heap within a
-	// Speedometer run, though every sim passed; see
-	// docs/EARLY_RMW_A81_CRASH.md.
-	parameter bit          EARLY_RMW = 0,
+	// Forward an aligned copyback RMW long word to EX at its beat.
+	// WB waits for the installed line. 0: answer at the last beat.
+	parameter bit          EARLY_RMW = 1,
 	// A cachable load that misses in a fresh DC2 lookup (one part, not
 	// locked, not MOVE16, no older store to its line in WB) starts its line
 	// fill from E_IDLE, as a store's miss does (FAST_STMISS), instead of
@@ -1395,7 +1387,7 @@ always_ff @(posedge clk)
 // EARLY_ST: the store answered at its fill's first beat, in WB while the
 // fill goes on: its bytes go into bo_line (the way it was answered with is
 // the fill's, the line not installed yet)
-wire wb_lbm = (EARLY_ST || EARLY_RMW) && wb_st && e_est && e_early && (e_st == E_BUS_W) && !sn_frz &&
+wire wb_lbm = EARLY_ST && wb_st && m4.r.mem == M_ST && e_est && e_early && (e_st == E_BUS_W) && !sn_frz &&
               !m4.split && m4.x.ok && !m4.x.flt && m4.x.hit && m4.x.cm == 2'b01 &&
               !m4.r.lock && (m4.r.msz != SZ_Q) && !e_wst_done && !bo_err &&
               m4.x.pa[CSH:4] == f_set && m4.x.way == f_way;
@@ -1417,9 +1409,8 @@ wire  [3:0] fill_need  = ((4'b1111 << e_va[3:2]) & (4'b1111 >> (2'd3 - fill_last
 // already registered (dq_w, the valid and dirty copies at f_set) and writes
 // the way's valid bit, so the read ports go back at its edge as well, and
 // f_way was settled by the first step)
-// (EARLY_RMW: or an unlocked read-modify-write's, copyback: its write goes
-// into bo_line from WB, wb_lbm)
-wire ea_rmw = EARLY_RMW && FAST_RMW && m2.r.mem == M_RMW && !m2.r.lock && e_x.cm == 2'b01;
+wire ea_rmw = EARLY_RMW && FAST_RMW && m2.r.mem == M_RMW && !m2.r.lock && e_x.cm == 2'b01 &&
+              m2.r.msz == SZ_L && e_va[1:0] == 2'b00 && b_rbeat == bo_pa[3:2];
 wire ea_now = EARLY_LD && b_rvalid && bo.line && bo.rd && e_ret == E_FILL_INS && !e_early && !e_kill &&
               m2.r.v && (m2.r.mem == M_LD || ea_rmw) && m2.r.msz != SZ_Q && e_sret == E_S_XL && !m2.split &&
               (fv == 2'd0 || (FAST_ANS && fv == 2'd3 && !sn_frz)) &&
@@ -3307,8 +3298,7 @@ always_ff @(posedge clk) begin
 					lb_s       <= m2.r.smode;
 					lb_fc      <= m2.r.fc;
 					lb_ok      <= (fc_tt(m2.r.fc) == TT_NORMAL) && (m2.r.ack == 2'd0) && !m2.r.lock && !m2.r.pastc;
-					// EARLY_RMW: its write comes from WB, as an early
-					// store's does (EARLY_ST below): no load from the buffer
+					// Block buffer loads and wb_slow until wb_fast can write the line.
 					if (m2.r.mem == M_RMW) begin
 						e_est  <= 1'b1;
 						e_estd <= 1'b0;

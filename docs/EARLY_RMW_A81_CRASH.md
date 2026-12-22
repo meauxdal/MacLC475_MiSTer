@@ -1,6 +1,8 @@
 # EARLY_RMW: A81 heap corruption (2026-12-15)
 
-`EARLY_RMW` (DMU parameter in `rtl/ap68040_faster/rtl/ap68040_dmu.sv`, added in 4c9fc93) passed every sim but corrupted the Mac OS heap on hardware. It is now off (`EARLY_RMW = 0`), which gives the same DMU behaviour as A80 (ae1ebb5). This note records what was seen so the fix can be picked up later.
+The original `EARLY_RMW` (4c9fc93) passed simulation but corrupted the Mac OS heap on hardware. It was disabled in b671f3f. The investigation below describes that original design. The cause remains unknown.
+
+B01 reuses the parameter for aligned long words only. WB waits until installation and never merges an RMW into the fill buffer. The new path needs hardware qualification. Run `RMW=1 M16=1 IRQ=400 OPS=600 sh tests/memsweep/run.sh 1 4` for the focused regression.
 
 ## What EARLY_RMW does
 

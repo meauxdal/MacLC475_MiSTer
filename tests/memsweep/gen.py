@@ -1,7 +1,7 @@
 # Random memory-operand programs for cpu040, with the memory image they must
 # leave behind.  The program is checked by its result, not by its timing:
 #
-#   python3 gen.py <seed> <wt|cb|mm> <ops> [m16] [irq]   ->  prog.hex, exp.hex
+#   python3 gen.py <seed> <wt|cb|mm> <ops> [m16] [irq] [rmw] -> prog.hex, exp.hex
 #
 # wt: translation off, write-through.  cb: DTT0 makes $00xxxxxx copyback.
 # mm: the MMU on with 4 KB pages (an identity map; the test region's pages
@@ -30,6 +30,7 @@ import random, sys
 seed = int(sys.argv[1]); mode = sys.argv[2]; nops = int(sys.argv[3])
 m16 = "m16" in sys.argv[4:]
 irq = "irq" in sys.argv[4:]
+rmw = "rmw" in sys.argv[4:]
 rnd = random.Random(seed * 4 + ["wt", "cb", "mm"].index(mode))
 MEMLONGS = 1 << 17
 MARK = 0x50000000
@@ -175,6 +176,21 @@ SP = 0x7F800
 def op():
     """emit one operation, apply it to the model; returns its words (already emitted)"""
     if m16 and rnd.random() < 0.12: return move16()
+    if rmw and rnd.random() < 0.5:
+        # Eight colliding lines. Consume the result before eviction, then
+        # check every dirty byte again after CPUSHA.
+        p = 0x21100 + 0x800 * rnd.randrange(8) + 4 * rnd.randrange(4)
+        d = p - BASE[0]
+        r = rnd.randrange(6)
+        if rnd.randrange(2):
+            emit(0x52A8, d)                         # ADDQ.L #1,(d16,A0)
+            wr(p, 4, rd(p, 4) + 1)
+        else:
+            emit(0x91A8 | (r << 9), d)             # SUB.L Dr,(d16,A0)
+            wr(p, 4, rd(p, 4) - D[r])
+        emit(0xD0A8 | (r << 9), d)                 # ADD.L (d16,A0),Dr
+        setreg(r, 4, D[r] + rd(p, 4))
+        return
     if rnd.random() < 0.15: return arith()
     k = rnd.random(); n = rnd.choice([1, 2, 4, 4]); r = rnd.randrange(6)
     if k < 0.30:                                    # MOVE.s Dr,(d16,Aa)

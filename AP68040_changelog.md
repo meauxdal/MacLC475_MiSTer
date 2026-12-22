@@ -1133,6 +1133,11 @@ LC 475's RAM timing; the estimate noted above is 10 (4-2-2-2).
 - With half-line fetch and BTIC off, a predicted branch, call or return can start the target lookup in F1. Shadow requests retain priority. Plain branches to the same or preceding cache set keep the normal restart. Without both exclusions, short DBRA loops already faster than the LC 475 gained more clocks.
 - Timing suites 1-5 and 7 vs 9ad42d4 (+SB=1 +WAITS=2 +BWAITS=1): 10 warm and 13 cold rows faster, none slower. JSR (A2) / RTS 284 -> 255 clocks for 32 pairs. Warm BRA.S chains saved 190-193 clocks per 320 branches. Sort and the DBRA self loops were unchanged. Suite 8 checks nested calls and returns at eight alignments.
 
+## 44. Overlap aligned copyback RMW execution with line fill (B01)
+
+- Unlocked, aligned long-word operations can take the operand at the requested beat. WB waits for the installed line and uses the normal hit path. Only plain stores may merge into the fill buffer. Set EARLY_RMW=0 for B00 timing.
+- Kit 2 ADDQ.L #1,(A1) miss, clocks per line (clean/dirty), profile-vsdram +SCAN=640: B00 22.00/23.89, B01 18.89/20.33, LC 475 19.40/17.46. Board stability unverified. See docs/EARLY_RMW_A81_CRASH.md.
+
 ## Considered, not done: the decoded shadow path (both Bcc paths decoded)
 
 - **Documented:** MC68040UM 1.x, 10.5: the 68040 fetches and decodes both
