@@ -219,8 +219,8 @@ module ap68040_dmu
 	// fill's line, so a miss of another line stays a miss, and its allocate
 	// starts from E_IDLE at the install (or after the read's victim push).
 	// A copy whose source and destination lie a multiple of 1 Kbyte apart
-	// met this wait on every line.  A lookup that hits, or misses the fill's
-	// own line, waits as before.  0: every lookup of that set waits.
+	// met this wait on every line. A miss of the load's own line can
+	// advance at install. Hits wait as before. 0: every store waits.
 	parameter bit          SAME_SET_ST = 1,
 	// ... and that store's allocate is asked for at the fill's last TA,
 	// back to back (as PRE_PUSH's push), instead of from E_IDLE a clock
@@ -573,10 +573,9 @@ logic [CTW-1:0] tq_r [4];
 logic        m1_stale;          // DC1's lookup is not to be used (below)
 // SAME_SET_ST: DC1's lookup is stale only because an early fill (victim
 // steps done) is to install in its set: good otherwise (m1_fso); the last
-// clock's such lookup was a store's usable copyback miss of another line
-// (ss_q, registered: the tag compare stays off DC1's hold); DC2's store
-// came so, and that fill's install leaves its miss as it is (m2_ssm)
-logic        m1_fso, ss_q, m2_ssm;
+// clock's such lookup was a usable copyback miss (ss_q) of the fill's
+// own line (ss_line) or another line (m2_ssm in DC2, still a miss).
+logic        m1_fso, ss_q, ss_line, m2_ssm;
 logic [CTW-1:0] tq_b [4];
 logic        tw_b;
 logic [CSB-1:0] tset_b;
@@ -1565,8 +1564,11 @@ wire   dm_h1e   = sn_frz || steal || steal_q ||
 // and was a copyback miss of another line goes on to DC2 (both flags
 // registered; not in the clock after an install, e_ig, whose valid bits
 // are new and tags old)
-wire ss_rel = SAME_SET_ST && ss_q && m1_fso && (e_ig == 2'd0);
-assign dm_hold1 = m1_go2 || (m1.v && m1_stale && !lb_adv1 && !m16s_ok && !ss_rel) ||
+wire ss_rel = SAME_SET_ST && ss_q && !ss_line && m1_fso && (e_ig == 2'd0);
+// A store to the load's own line can use the installing way before
+// the tag RAM reads it back. A failed fill leaves lb_post clear.
+wire ss_install = SAME_SET_ST && ss_q && ss_line && m1_fso && lb_post && dw && tw_b;
+assign dm_hold1 = m1_go2 || (m1.v && m1_stale && !lb_adv1 && !m16s_ok && !ss_rel && !ss_install) ||
                   ((m1.v || !FREE_DC1) && dm_h1e && !m16s_ok);
 
 // the table walk's descriptor line in the cache: the hit and its way, from
@@ -1696,6 +1698,7 @@ always_ff @(posedge clk) begin
 		wfs_p1 <= 1'b0;
 		e_job <= 1'b0;
 		m1_stale <= 1'b0; m1_fso <= 1'b0; ss_q <= 1'b0; m2_ssm <= 1'b0;
+		ss_line <= 1'b0;
 		sn_ph <= SN_IDLE; sn_src <= '0; sn_way <= '0; bo_cancel <= 1'b0;
 		bo_ingnt <= 1'b0; sn_pvm <= 1'b0; sn_bom <= 1'b0;
 		sn_look <= 1'b0; sn_hit <= 1'b0; sn_dirty <= 1'b0;
@@ -1753,14 +1756,13 @@ always_ff @(posedge clk) begin
 			          !(dw && dw_src != 2'd0 && dw_set == m1_se);
 		end
 		// SAME_SET_ST: this clock's lookup (m1_fso, not just after an
-		// install) a store's copyback miss, not of the line being filled.
-		// A hit waits as before; so does a miss of the fill's own line.
+		// install) a store's copyback miss. Its own line waits for install.
+		ss_line <= m1.a[CSH:4] == f_set && x_dc1.pa[31:CSH+1] == f_tag;
 		if (adv_ag || adv_dc1) ss_q <= 1'b0;
 		else ss_q <= SAME_SET_ST && m1_fso && (e_ig == 2'd0) && m1.v && (m1.mem == M_ST) &&
 		             (m1.msz != SZ_Q) && !m1_split && !m1_n && !m1.lock && !m1.pastc &&
 		             !m1.noalloc && (m1.ack == 2'd0) && dc_en && x_dc1.ok && !x_dc1.flt &&
-		             !x_dc1.walk && (x_dc1.cm == 2'b01) && !x_dc1.hit &&
-		             !(m1.a[CSH:4] == f_set && x_dc1.pa[31:CSH+1] == f_tag);
+		             !x_dc1.walk && (x_dc1.cm == 2'b01) && !x_dc1.hit;
 		if (adv_dc1) m2_ssm <= m1.v && m1_stale && ss_rel;
 
 		// DC1's second lookup
@@ -1796,6 +1798,10 @@ always_ff @(posedge clk) begin
 		if (adv_dc1) begin
 			m2.r     <= m1;
 			m2.x     <= m16s_ok ? m16s_x : x_dc1;
+			if (ss_install) begin
+				m2.x.hit <= 1'b1;
+				m2.x.way <= dw_way;
+			end
 			m2.split <= m1_split;
 			m2.x1    <= '0;
 			m2.pre   <= 1'b0;

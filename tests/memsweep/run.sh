@@ -5,6 +5,7 @@
 #
 # OPS=n (default 1500) operations a program; M16=1 mixes in MOVE16 line copies;
 # RMW=1 stresses aligned copyback updates and immediate reads in one set.
+# FILL=1 follows a load with a store and readback in the same line.
 # IRQ=n raises level 2 interrupts at random, about every n/2 clocks. Each seed runs in three
 # modes (write-through, copyback, paged MMU), with the store buffer on and off and a
 # bus speed taken from the seed.  A line per run goes to local/tests/memsweep/
@@ -25,7 +26,7 @@ cd "$out"
 fails=0
 for seed in $(seq "${1:-1}" "${2:-20}"); do
     for mode in wt cb mm; do
-        python3 ../../../tests/memsweep/gen.py "$seed" "$mode" "${OPS:-1500}" ${M16:+m16} ${IRQ:+irq} ${RMW:+rmw} > gen.log || exit 98
+        python3 ../../../tests/memsweep/gen.py "$seed" "$mode" "${OPS:-1500}" ${M16:+m16} ${IRQ:+irq} ${RMW:+rmw} ${FILL:+fill} > gen.log || exit 98
         case $((seed % 4)) in
             0) bus="+WAITS=0 +BWAITS=0" ;;
             1) bus="+WAITS=2 +BWAITS=1" ;;

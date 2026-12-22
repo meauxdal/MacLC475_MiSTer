@@ -1138,6 +1138,11 @@ LC 475's RAM timing; the estimate noted above is 10 (4-2-2-2).
 - Unlocked, aligned long-word operations can take the operand at the requested beat. WB waits for the installed line and uses the normal hit path. Only plain stores may merge into the fill buffer. Set EARLY_RMW=0 for B00 timing.
 - Kit 2 ADDQ.L #1,(A1) miss, clocks per line (clean/dirty), profile-vsdram +SCAN=640: B00 22.00/23.89, B01 18.89/20.33, LC 475 19.40/17.46. Board stability unverified. See docs/EARLY_RMW_A81_CRASH.md.
 
+## 45. Use the installing way for a waiting copyback store (B02)
+
+- SAME_SET_ST now lets a plain store to the load's own line leave DC1 when the successful fill writes the tag. WB writes the cache normally.
+- Suite 5 checked store/read at +4/+8/+12, SB=1 WAITS=2 BWAITS=1, copyback warm clocks per line: 30.36 to 28.36 at all three offsets. Write-through unchanged. FILL=1 in tests/memsweep exercises partial and full stores with readback.
+
 ## Considered, not done: the decoded shadow path (both Bcc paths decoded)
 
 - **Documented:** MC68040UM 1.x, 10.5: the 68040 fetches and decodes both

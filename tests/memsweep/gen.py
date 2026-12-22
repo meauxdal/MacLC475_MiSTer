@@ -1,7 +1,7 @@
 # Random memory-operand programs for cpu040, with the memory image they must
 # leave behind.  The program is checked by its result, not by its timing:
 #
-#   python3 gen.py <seed> <wt|cb|mm> <ops> [m16] [irq] [rmw] -> prog.hex, exp.hex
+#   python3 gen.py <seed> <wt|cb|mm> <ops> [m16] [irq] [rmw] [fill] -> prog.hex, exp.hex
 #
 # wt: translation off, write-through.  cb: DTT0 makes $00xxxxxx copyback.
 # mm: the MMU on with 4 KB pages (an identity map; the test region's pages
@@ -31,6 +31,7 @@ seed = int(sys.argv[1]); mode = sys.argv[2]; nops = int(sys.argv[3])
 m16 = "m16" in sys.argv[4:]
 irq = "irq" in sys.argv[4:]
 rmw = "rmw" in sys.argv[4:]
+fill = "fill" in sys.argv[4:]
 rnd = random.Random(seed * 4 + ["wt", "cb", "mm"].index(mode))
 MEMLONGS = 1 << 17
 MARK = 0x50000000
@@ -176,6 +177,19 @@ SP = 0x7F800
 def op():
     """emit one operation, apply it to the model; returns its words (already emitted)"""
     if m16 and rnd.random() < 0.12: return move16()
+    if fill and rnd.random() < 0.5:
+        # Load a colliding line, store within it, consume the updated long.
+        line = 0x21100 + 0x800 * rnd.randrange(8)
+        p = line + rnd.choice((4, 8, 12))
+        n = rnd.choice((1, 2, 4))
+        q = p + rnd.randrange(5 - n)
+        emit(0x2028, line - BASE[0])               # MOVE.L (d16,A0),D0
+        setreg(0, 4, rd(line, 4))
+        emit((SZ[n] << 12) | 0x141, q - BASE[0])  # MOVE.s D1,(d16,A0)
+        wr(q, n, D[1])
+        emit(0xD4A8, p - BASE[0])                  # ADD.L (d16,A0),D2
+        setreg(2, 4, D[2] + rd(p, 4))
+        return
     if rmw and rnd.random() < 0.5:
         # Eight colliding lines. Consume the result before eviction, then
         # check every dirty byte again after CPUSHA.
