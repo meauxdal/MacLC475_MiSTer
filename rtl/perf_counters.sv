@@ -127,7 +127,7 @@ wire [N-1:0] ev = {
 	ecls == 3'd7, core[4], core[3], core[5], 1'b0, 1'b1
 };
 
-localparam W = SERIAL ? 9 : 32;
+localparam W = SERIAL ? 8 : 32;
 reg  [W-1:0] cnt [0:N-1];
 wire [N-1:0] wrap;
 
@@ -240,43 +240,44 @@ wire [W-1:0] count = (rd_idx < N) ? cnt[rd_idx[5:0]] :
                      (rd_idx < 9'd58) ? cx[rd_idx[2:0] - 3'd2] : cv[cv_k[2:0]];
 wire [31:0] value;
 generate if (SERIAL) begin : g_serial
-	// Bit 8 toggles at most once in 128 clocks, even with dual retire.
-	// Reconcile one counter per clock, visiting each every 64 clocks.
+	// At most 128 increments per 64-clock sweep, even with dual retire.
+	// Bit 7 therefore toggles at most once between visits.
 	wire [63:0] phase;
 	for (g = 0; g < N; g = g + 1) begin : g_cnt_phase
-		assign phase[g] = cnt[g][8];
+		assign phase[g] = cnt[g][7];
 	end
 	assign phase[49:42] = 8'd0;
 	for (g = 0; g < 8; g = g + 1) begin : g_cx_phase
-		assign phase[50+g] = cx[g][8];
+		assign phase[50+g] = cx[g][7];
 	end
 	for (g = 0; g < 6; g = g + 1) begin : g_cv_phase
-		assign phase[58+g] = cv[g][8];
+		assign phase[58+g] = cv[g][7];
 	end
 
-	(* ramstyle = "M10K, no_rw_check" *) reg [23:0] upper [0:63];
-	reg [63:0] valid = 64'd0;
-	reg [5:0] scan = 6'd0, slot = 6'd63;
-	reg [23:0] prev, sample;
-	wire [23:0] old_hi = valid[slot] ? prev : 24'd0;
-	wire [23:0] next_hi = old_hi + {23'd0, phase[slot] ^ old_hi[0]};
+	(* ramstyle = "M10K, no_rw_check" *) reg [24:0] upper [0:63];
+	// During the first sweep only slots below the write pointer are valid.
+	reg first = 1'b1;
+	reg [5:0] scan = 6'd1, slot = 6'd0;
+	reg [24:0] prev, sample;
+	wire [24:0] old_hi = first ? 25'd0 : prev;
+	wire [24:0] next_hi = old_hi + {24'd0, phase[slot] ^ old_hi[0]};
 	wire [5:0] idx = rd_idx[5:0];
 	reg collision;
-	reg [23:0] bypass;
+	reg [24:0] bypass;
 	always @(posedge clk) begin
-		scan <= scan + 1'b1;
-		slot <= scan;
+		scan <= clear ? 6'd1 : scan + 1'b1;
+		slot <= clear ? 6'd0 : scan;
 		prev <= upper[scan];
 		upper[slot] <= next_hi;
-		if (clear) valid <= 64'd0;
-		else valid[slot] <= 1'b1;
+		if (clear) first <= 1'b1;
+		else if (&slot) first <= 1'b0;
 		sample <= upper[idx];
 		collision <= idx == slot;
 		bypass <= next_hi;
 	end
 	// The snapshot reader holds rd_idx for a clock, as for xr_mem.
-	wire [23:0] hi = !valid[idx] ? 24'd0 : collision ? bypass : sample;
-	assign value = {hi + {23'd0, count[8] ^ hi[0]}, count[7:0]};
+	wire [24:0] hi = first && idx >= slot ? 25'd0 : collision ? bypass : sample;
+	assign value = {hi + {24'd0, count[7] ^ hi[0]}, count[6:0]};
 end else begin : g_parallel
 	assign value = count;
 end endgenerate

@@ -38,13 +38,23 @@ initial begin
 		clk = 0;
 		#2;
 	end
-	// Start just before a 32-bit wrap on the cycle counter.
-	clear = 0;
+	// Read through clear and every phase of the maximum-rate counter.
 	freeze = 0;
+	rd_idx = 1;
+	{retire,retire2} = 2'b11;
+	for (integer i = 0; i <= 258; i = i + 1) begin
+		clear = i == 0;
+		#2 clk = 1;
+		#2;
+		if (actual !== 2*i) $fatal(1, "dual retire: cycle %d got %h", i, actual);
+		clk = 0;
+		#2;
+	end
+	// Seed the cycle counter after the sweep has passed slot zero.
 	rd_idx = 0;
 	reference.cnt[0] = 32'hFFFFFFFC;
-	dut.cnt[0] = 9'h1FC;
-	dut.g_serial.upper[0] = 24'hFFFFFF;
+	dut.cnt[0] = 8'hFC;
+	dut.g_serial.upper[0] = 25'h1FFFFFF;
 	repeat (140) begin
 		#2 clk = 1;
 		#2;
