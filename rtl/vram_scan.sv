@@ -120,20 +120,20 @@ reg  [11:0] period   = 12'd2383;       // the last line period (640x480: 2383)
 // row or a refresh now and then), and a margin no longer fit before the
 // line is due (its swap comes about 60 clk_ram before the next request)
 wire  [8:0] cleft    = nchunks - landed;
-wire [12:0] need     = {1'b0, cleft, 3'd0} + {3'd0, cleft, 1'b0} + 13'd200;
-wire [12:0] left     = (period > elapsed) ? {1'b0, period - elapsed} : 13'd0;
+wire [13:0] finish_at = {2'd0, elapsed} + {2'd0, cleft, 3'd0} + {4'd0, cleft, 1'b0} + 14'd200;
 // once late, the rest of the line streams through: a chunk at a time
 // between CPU accesses costs nearly twice the SDRAM time of a stream
 reg         late_r   = 1'b0;
-assign sc_urgent = active && (late_r || (need >= left));
+assign sc_urgent = active && (late_r || (finish_at >= {2'd0, period}));
 // the next chunk is always on offer: the bridge starts a read with it when
 // it is free, or streams it behind the chunk in flight (only sc_addr's
 // successor, so a new line never follows the old one's stream)
 assign sc_req    = active && !held && (issued < nchunks);
 assign sc_addr   = {VRAM_TAG, chunk0 + {7'd0, issued}};
 
-// chunks asked for and not yet in, after this edge
-wire  [8:0] inflight_next = issued + {8'd0, sc_take} - landed - {8'd0, sc_done};
+// A new grant cannot complete at this edge. Keep the arbitration result
+// out of the counter arithmetic even when an older chunk lands with it.
+wire drained = !sc_take && (issued == landed + {8'd0, sc_done});
 
 // where a longword of the chunk in flight goes in the line
 wire [10:0] li   = {landed, sc_widx} - {9'd0, off};
@@ -188,11 +188,11 @@ always @(posedge clk_ram) begin
 		// held no chunk is asked for, so the landings that release it have
 		// no take.)
 		if (new_line) begin
-			if (inflight_next != 9'd0) held <= 1'b1;
+			if (!drained) held <= 1'b1;
 			else start(req_addr_vid, req_bytes_vid);
 		end
 		else if (sc_done) begin
-			if (held && inflight_next == 9'd0) start(req_addr_vid, req_bytes_vid);
+			if (held && drained) start(req_addr_vid, req_bytes_vid);
 			else begin
 				landed <= landed + 1'b1;
 				if (!held && landed + 1'b1 == nchunks) active <= 1'b0;
