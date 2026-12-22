@@ -173,7 +173,6 @@ generate for (g = 0; g < 6; g = g + 1) begin : g_cv
 		if (clear) cv[g] <= 32'd0;
 		else if (!freeze && vw[g]) cv[g] <= cv[g] + 32'd1;
 end endgenerate
-wire [5:0] cv_k = rd_idx[5:0] - 6'd58;
 
 always @(posedge clk)
 	if (clear) ovf <= 1'b0;
@@ -231,13 +230,26 @@ always @(posedge clk) begin
 end
 wire [31:0] xr_word = xr_q[32 * xr_k +: 32];
 
-// 42-49 are not counters: the CPU's last F-line / illegal trap capture
-wire [5:0] trap_k = rd_idx[5:0] - 6'd42;
+// Share one word decode across all 32 bits of the snapshot.
+wire [31:0] snapshot [0:63];
+wire [63:0] select_word = 64'd1 << rd_idx[5:0];
+wire [31:0] selected;
+generate
+	for (g = 0; g < N; g = g + 1) assign snapshot[g] = cnt[g];
+	for (g = 0; g < 8; g = g + 1) begin : g_trap
+		assign snapshot[42 + g] = trap[32*g +: 32];
+		assign snapshot[50 + g] = cx[g];
+	end
+	for (g = 0; g < 6; g = g + 1) assign snapshot[58 + g] = cv[g];
+	for (g = 0; g < 32; g = g + 1) begin : g_data
+		wire [63:0] column;
+		for (genvar k = 0; k < 64; k = k + 1) assign column[k] = snapshot[k][g];
+		assign selected[g] = |(column & select_word);
+	end
+endgenerate
+
 assign rd_data = (rd_idx == 9'd320) ? xr_n :
                  (rd_idx == 9'd321) ? {2'b00, xr_first, 8'h00, 4'b0011, xr_ring, 8'hA5} :
-                 (rd_idx >= 9'd64)  ? xr_word :
-                 (rd_idx < N)       ? cnt[rd_idx[5:0]] :
-                 (rd_idx < 9'd50)   ? trap[trap_k[2:0] * 32 +: 32] :
-                 (rd_idx < 9'd58)   ? cx[rd_idx[2:0] - 3'd2] : cv[cv_k[2:0]];
+                 (rd_idx >= 9'd64)  ? xr_word : selected;
 
 endmodule
