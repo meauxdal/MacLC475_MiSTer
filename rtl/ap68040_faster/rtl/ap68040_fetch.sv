@@ -666,8 +666,14 @@ wire [31:0] sh_nx  = (ld_b != '0) ? {ld_t, 1'b0} :
                      {ld_pc[30:2], 3'b000} + 32'd8;
 // (or the target of a branch the BTB took inside it, where its words end)
 logic       alt_go;            // F0 fetches a shadow chunk (below)
+// Use the discarded sequential lookup for the predicted target. A miss
+// in F1 cancels this lookup just as it cancels a sequential fetch.
+wire [30:0] pred_pc = f1_bkind == 2'd2 ? fras[fras_tp] : f1_btgt;
+wire pred_lookup = HL && !BTIC && f1_v && !f1_alt && f1_bt &&
+                   (f1_bkind != 2'd2 || fras_n != 0);
+wire [31:0] stream_pc = pred_lookup ? {pred_pc, 1'b0} : fpc;
 assign      fa = redir_any ? (sh_use ? sh_nx : {redir_npc[31:1], 1'b0}) :
-                 alt_go    ? {ap_pc[0], 1'b0} : fpc;
+                 alt_go    ? {ap_pc[0], 1'b0} : stream_pc;
 
 //--------------------------------------------------------------------------
 // F1 evaluation
@@ -799,6 +805,12 @@ assign     alt_go   = SHADOW && HL && ap_v[0] && (st == S_RUN) && !stop && !redi
                       !iatc_flush_page && !inv_busy && !sn_inv && room &&
                       (f1_btk || !f0_go_s || cnt >= 5'd4);
 wire       f0_go    = f0_go_s && !alt_go;
+// A short loop can straddle a line. Leave branches to this set or the
+// preceding set on the normal path. Keep this check off the RAM address.
+wire [CSB-1:0] pred_set = f1_btgt[CSH-1:3];
+wire pred_accept = pred_lookup && f0_go &&
+                   (f1_bkind != 0 || (pred_set != f1_pc[CSH:4] &&
+                                      pred_set != f1_pc[CSH:4] - 1'b1));
 // the redirect's clock as its target's F0 (the queue and the target list
 // are emptied by the redirect itself: there is room)
 wire       rf0      = redir_any && (st == S_RUN) && !redir_npc[0] && !stop &&
@@ -1033,16 +1045,16 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 		if (f0_go) begin
 			f1_v   <= 1'b1;
 			f1_btok <= bt_room;
-			f1_pc  <= fpc;
+			f1_pc  <= stream_pc;
 			f1_s   <= smode;
-			f1_tt0 <= ttr_hit(itt0, fpc, smode);
-			f1_tt1 <= ttr_hit(itt1, fpc, smode);
+			f1_tt0 <= ttr_hit(itt0, stream_pc, smode);
+			f1_tt1 <= ttr_hit(itt1, stream_pc, smode);
 			f1_tce <= tc_e;
 			f1_dem <= fnew;
 			f1_hit <= atc_hit;
 			f1_e   <= atc_e;
 			fnew   <= 1'b0;
-			fpc    <= HL ? {fpc[31:3], 3'b000} + 32'd8 : {fpc[31:2], 2'b00} + 32'd4;
+			fpc    <= HL ? {stream_pc[31:3], 3'b000} + 32'd8 : {stream_pc[31:2], 2'b00} + 32'd4;
 		end
 		// SHADOW: a request's half-line into an entry (the stream's fpc and
 		// demand marks untouched)
@@ -1094,7 +1106,7 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 			logic [30:0] t;
 			logic [FW-1:0] flags;
 			take = f1_bt && (f1_alt ? f1_bkind == 2'd0 : !(f1_bkind == 2'd2 && fras_n == 4'd0));
-			t = (f1_bkind == 2'd2) ? fras[fras_tp] : f1_btgt;
+			t = pred_pc;
 			flags = take ? FW'(1) << (f1_ntk - 3'd1) : '0;
 			if (direct_pd) begin
 				f3_n <= take ? f1_ntk : f1_nsq;
@@ -1129,10 +1141,11 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 					f2_n <= 3'd2;
 					f2_w[1] <= t[0] ? tw_lw[15:0] : tw_lw[31:16];
 				end
-				// (F0's sequential chunk of this clock is dropped; a shadow
-				// chunk is not the stream's and goes on)
-				if (!alt_go) begin f1_v <= 1'b0; f1_btok <= 1'b0; end
-				fpc  <= tu ? {t[30:1] + 30'd1, 2'b00} : {t, 1'b0};
+				// A shadow lookup still has priority over the predicted target.
+				if (!pred_accept) begin
+					if (!alt_go) begin f1_v <= 1'b0; f1_btok <= 1'b0; end
+					fpc <= tu ? {t[30:1] + 30'd1, 2'b00} : {t, 1'b0};
+				end
 				fnew <= 1'b0;
 				tj_v  <= tu && !(one && t[0]);
 				tj_n2 <= !t[0] && !one;

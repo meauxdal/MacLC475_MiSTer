@@ -1,6 +1,6 @@
 # Performance work: what worked, what didn't, what's next
 
-Updated 2026-12-21 (A99 board results). Details in [AP68040_changelog.md](../AP68040_changelog.md).
+Updated 2026-12-21 (B00 simulation, A99 board results). Details in [AP68040_changelog.md](../AP68040_changelog.md).
 
 ## Goal and rules
 
@@ -74,7 +74,7 @@ Machine side:
 ## What's next (in order)
 
 1. **Check A96 stability.** A97 faulted on close after three Mono and three Two runs and a save. MacsBug found a corrupt free master pointer list. Repeat on A96 and check the heap before saving and before closing. The cause is unknown.
-2. **A98 direct predecode.** Check fit and the I-cache to predecode ROM path. Compare Norton and the same Speedometer sequence against A96. Sort improved 1.5-1.6% in simulation.
+2. **B00 predicted target lookup.** Check fit and setup from the BTB and return stack to fetch RAMs and translation. Compare Norton and Speedometer against A99, including save and close. Simulation improved warm branch chains and indirect calls, with no change to sort.
 3. **Split A92's losses:** gate `ap_pre` (ap68040_dmu.sv ~1474) off while the fetch has a bus request pending, or build with EARLY_ST's fv-3 term off, to see which half moved Search and CBits.
 4. **Dirty writeback.** A95 profile-vsdram +SCAN=640 saw two idle clocks after 504 of 512 dirty store pushes. A95 board Mono and Two spent under 0.002% of clocks in these gaps with zero extra RAM line write data clocks. Revisit only for memory-heavy workloads.
 5. **Clean miss rows, the `ADDQ.L #1,(A1)` miss (FAST_RMW idea, mind the A81 crash), copy line 49 vs 45.4.**

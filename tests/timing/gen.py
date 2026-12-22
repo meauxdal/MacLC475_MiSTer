@@ -514,6 +514,18 @@ def build(mode):
     for offset in (0, 4, 8, 12):
         test("I-cache BRA.S line offset %d" % offset, 320, -1, align_line(offset),
              rep(320, 0x600E, *([0x4AFC] * 7)), suite=7)
+    # Keep the cache footprint of suite 7 fixed across comparisons.
+    test("(empty: marker overhead)", 1, 0, nop, nop, suite=8)
+    def nested_calls():
+        # Two BSR.S, one ADDQ.L per turn, then consecutive returns.
+        emit(0x6106, 0x600C, 0x4AFC, 0x4AFC, 0x6102, 0x4E75, 0x5280, 0x4E75)
+        emit(0x51C9, 0xFFEE, 0x0C80, 0, 32, 0x6702, 0x60FE)  # DBRA / check D0
+    for offset in range(0, 16, 2):
+        def nested_setup(offset=offset):
+            align_line((offset - 4) % 16)()
+            emit(0x7000, 0x721F)
+        test("Nested BSR.S and RTS at +%d, result checked" % offset,
+             32, -1, nested_setup, nested_calls, suite=8)
     emit(0x7E7F, 0x23C7, MARK >> 16, MARK & 0xFFFF)     # marker $7F: end of pass
     emit(0x5386)                                        # SUBQ.L #1,D6
     emit(0x6600, (top - (st["pc"] + 2)) & 0xFFFF)       # BNE.W top

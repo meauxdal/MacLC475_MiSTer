@@ -1128,6 +1128,11 @@ LC 475's RAM timing; the estimate noted above is 10 (4-2-2-2).
 - With half-line fetch and BTIC off, a hit feeds the predecode ROM directly when F2 is empty. A stalled F3 repeats its ROM address. Fill and bus timing remain as in A96.
 - Timing suites 1-5 and 7 vs A96 (+SB=1 +WAITS=2 +BWAITS=1), excluding empty markers: 51 of 193 warm rows faster, two dirty victim rows one clock slower. Four cold regressions, worst +25 clocks on sequential not-taken BNE.S. Sort partition 26198 -> 25776 clocks after cache clear and 25700 -> 25323 warm dirty. LEA/JMP 259 -> 227 over 32 jumps. Suite 7 warm branch chains save 63-64 clocks at all offsets with these waits and at zero waits.
 
+## 43. Reuse the sequential lookup for a predicted target (B00)
+
+- With half-line fetch and BTIC off, a predicted branch, call or return can start the target lookup in F1. Shadow requests retain priority. Plain branches to the same or preceding cache set keep the normal restart. Without both exclusions, short DBRA loops already faster than the LC 475 gained more clocks.
+- Timing suites 1-5 and 7 vs 9ad42d4 (+SB=1 +WAITS=2 +BWAITS=1): 10 warm and 13 cold rows faster, none slower. JSR (A2) / RTS 284 -> 255 clocks for 32 pairs. Warm BRA.S chains saved 190-193 clocks per 320 branches. Sort and the DBRA self loops were unchanged. Suite 8 checks nested calls and returns at eight alignments.
+
 ## Considered, not done: the decoded shadow path (both Bcc paths decoded)
 
 - **Documented:** MC68040UM 1.x, 10.5: the 68040 fetches and decodes both
