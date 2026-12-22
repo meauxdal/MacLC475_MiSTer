@@ -1,6 +1,6 @@
 # Performance work: what worked, what didn't, what's next
 
-Updated 2026-12-20 (A98 simulation on `devel`, A96 board baseline). Details in [AP68040_changelog.md](../AP68040_changelog.md).
+Updated 2026-12-21 (A99 board results). Details in [AP68040_changelog.md](../AP68040_changelog.md).
 
 ## Goal and rules
 
@@ -30,6 +30,9 @@ Updated 2026-12-20 (A98 simulation on `devel`, A96 board baseline). Details in [
 | A92 | ALLOC_PRE | 0.889 | 7.328 | .898 | .952 |
 | A96 | AG restart | 0.892 | 7.321 | .905 | .951 |
 | A97 | earlier instruction fetch (reverted) | 0.896 | 7.237 | .905 | .959 |
+| A99 | board run, source revision unconfirmed | 0.914 | 7.129 | .913 | .961 |
+
+A99 colour times 7.129 / 7.863 / 8.479 / 9.815 / 12.610 s, average ratio 1.024. Mono and Two need another 222 and 229 ms respectively. Norton Branches 1.00, Instruction .793, Sort .959, Tree .925, Search .828. The local direct predecode commit is labelled A98.
 
 A92 Speedometer ratios: Mono 0.943, Two 0.950, Four, Eight and Sixteen above 1.0 (colour average 1.004). Speedometer's CPU score was 1.40 through A51 and 1.03 from A84 on; the cause is not recorded here (the pacer, entries 3-4, holds instructions to their manual clocks). For reference, a real Q605 scores Graphics 1.00 and CPU 0.88.
 
