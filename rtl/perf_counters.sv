@@ -60,7 +60,7 @@
 // cycle there is a cycle the CPU's bus unit waits.  Beats are acked
 // longwords; a line fill is four.
 
-module perf_counters (
+module perf_counters #(parameter bit SERIAL = 0) (
 	input             clk,
 	input             clear,       // level: hold all counters at zero
 	input             freeze,      // level: stop counting
@@ -127,30 +127,30 @@ wire [N-1:0] ev = {
 	ecls == 3'd7, core[4], core[3], core[5], 1'b0, 1'b1
 };
 
-reg  [31:0] cnt [0:N-1];
+localparam W = SERIAL ? 9 : 32;
+reg  [W-1:0] cnt [0:N-1];
 wire [N-1:0] wrap;
-reg         ovf = 1'b0;
 
 genvar g;
 generate for (g = 0; g < N; g = g + 1) begin : g_cnt
 	// counter 1 (retired) can step by two in a dual-issue clock
 	wire  [1:0] inc = (g == 1) ? {retire && retire2, retire ^ retire2} :
 	                             {1'b0, ev[g]};
-	wire [32:0] nxt = {1'b0, cnt[g]} + {31'd0, inc};
-	initial cnt[g] = 32'd0;
+	wire [W:0] nxt = {1'b0, cnt[g]} + {{(W-1){1'b0}}, inc};
+	initial cnt[g] = {W{1'b0}};
 	always @(posedge clk)
-		if (clear) cnt[g] <= 32'd0;
-		else if (!freeze) cnt[g] <= nxt[31:0];
-	assign wrap[g] = !clear && !freeze && nxt[32];
+		if (clear) cnt[g] <= '0;
+		else if (!freeze) cnt[g] <= nxt[W-1:0];
+	assign wrap[g] = !clear && !freeze && nxt[W];
 end endgenerate
 
 // counters 50-57: the CPU's stalls
-reg  [31:0] cx [0:7];
+reg  [W-1:0] cx [0:7];
 generate for (g = 0; g < 8; g = g + 1) begin : g_cx
-	initial cx[g] = 32'd0;
+	initial cx[g] = {W{1'b0}};
 	always @(posedge clk)
-		if (clear) cx[g] <= 32'd0;
-		else if (!freeze && core[16 + g]) cx[g] <= cx[g] + 32'd1;
+		if (clear) cx[g] <= '0;
+		else if (!freeze && core[16 + g]) cx[g] <= cx[g] + 1'b1;
 end endgenerate
 
 // counters 58-63 (DDR3 snapshot only): the cycles a VRAM read waits in
@@ -166,25 +166,29 @@ wire [5:0] vw = shadow;
 `else
 wire [5:0] vw = {vram_ev[11], vram_ev[7], vram_ev[6], vram_ev[5], vram_ev[3], vram_ev[2]};
 `endif
-reg  [31:0] cv [0:5];
+reg  [W-1:0] cv [0:5];
 generate for (g = 0; g < 6; g = g + 1) begin : g_cv
-	initial cv[g] = 32'd0;
+	initial cv[g] = {W{1'b0}};
 	always @(posedge clk)
-		if (clear) cv[g] <= 32'd0;
-		else if (!freeze && vw[g]) cv[g] <= cv[g] + 32'd1;
+		if (clear) cv[g] <= '0;
+		else if (!freeze && vw[g]) cv[g] <= cv[g] + 1'b1;
 end endgenerate
+wire [5:0] cv_k = rd_idx[5:0] - 6'd58;
 
-always @(posedge clk)
-	if (clear) ovf <= 1'b0;
-	else if (|wrap) ovf <= 1'b1;
-
-wire [2:0] pg = (page > 3'd6) ? 3'd6 : page;
-wire [5:0] base = pg * 3'd6;
-
-assign row1 = {cnt[base], cnt[base + 6'd1]};
-assign row2 = {12'hC00, 1'b0, pg, 3'd0, freeze, 3'd0, ovf, 8'h00};
-assign row3 = {cnt[base + 6'd2], cnt[base + 6'd3]};
-assign row4 = {cnt[base + 6'd4], cnt[base + 6'd5]};
+generate if (SERIAL) begin : g_no_overlay
+	assign {row1, row2, row3, row4} = '0;
+end else begin : g_overlay
+	reg ovf = 1'b0;
+	wire [2:0] pg = (page > 3'd6) ? 3'd6 : page;
+	wire [5:0] base = pg * 3'd6;
+	always @(posedge clk)
+		if (clear) ovf <= 1'b0;
+		else if (|wrap) ovf <= 1'b1;
+	assign row1 = {cnt[base], cnt[base + 6'd1]};
+	assign row2 = {12'hC00, 1'b0, pg, 3'd0, freeze, 3'd0, ovf, 8'h00};
+	assign row3 = {cnt[base + 6'd2], cnt[base + 6'd3]};
+	assign row4 = {cnt[base + 6'd4], cnt[base + 6'd5]};
+end endgenerate
 
 // The exception recorder (2026-11-30, the FixFindFile crash): every
 // exception the CPU takes other than A-line, TRAP #n, interrupts and trace
@@ -230,33 +234,56 @@ always @(posedge clk) begin
 end
 wire [31:0] xr_word = xr_q[32 * xr_k +: 32];
 
-// Share one word decode across all 32 bits of the snapshot.
-wire [31:0] snapshot [0:63];
-wire [63:0] select_word = 64'd1 << rd_idx[5:0];
-wire [31:0] selected;
-genvar k;
-generate
-	for (g = 0; g < N; g = g + 1) begin : g_snapshot
-		assign snapshot[g] = cnt[g];
+// 42-49 are not counters: the CPU's last F-line / illegal trap capture
+wire [5:0] trap_k = rd_idx[5:0] - 6'd42;
+wire [W-1:0] count = (rd_idx < N) ? cnt[rd_idx[5:0]] :
+                     (rd_idx < 9'd58) ? cx[rd_idx[2:0] - 3'd2] : cv[cv_k[2:0]];
+wire [31:0] value;
+generate if (SERIAL) begin : g_serial
+	// Bit 8 toggles at most once in 128 clocks, even with dual retire.
+	// Reconcile one counter per clock, visiting each every 64 clocks.
+	wire [63:0] phase;
+	for (g = 0; g < N; g = g + 1) begin : g_cnt_phase
+		assign phase[g] = cnt[g][8];
 	end
-	for (g = 0; g < 8; g = g + 1) begin : g_trap
-		assign snapshot[42 + g] = trap[32*g +: 32];
-		assign snapshot[50 + g] = cx[g];
+	assign phase[49:42] = 8'd0;
+	for (g = 0; g < 8; g = g + 1) begin : g_cx_phase
+		assign phase[50+g] = cx[g][8];
 	end
-	for (g = 0; g < 6; g = g + 1) begin : g_recovery
-		assign snapshot[58 + g] = cv[g];
+	for (g = 0; g < 6; g = g + 1) begin : g_cv_phase
+		assign phase[58+g] = cv[g][8];
 	end
-	for (g = 0; g < 32; g = g + 1) begin : g_data
-		wire [63:0] column;
-		for (k = 0; k < 64; k = k + 1) begin : g_word
-			assign column[k] = snapshot[k][g];
-		end
-		assign selected[g] = |(column & select_word);
+
+	(* ramstyle = "M10K, no_rw_check" *) reg [23:0] upper [0:63];
+	reg [63:0] valid = 64'd0;
+	reg [5:0] scan = 6'd0, slot = 6'd63;
+	reg [23:0] prev, sample;
+	wire [23:0] old_hi = valid[slot] ? prev : 24'd0;
+	wire [23:0] next_hi = old_hi + {23'd0, phase[slot] ^ old_hi[0]};
+	wire [5:0] idx = rd_idx[5:0];
+	reg collision;
+	reg [23:0] bypass;
+	always @(posedge clk) begin
+		scan <= scan + 1'b1;
+		slot <= scan;
+		prev <= upper[scan];
+		upper[slot] <= next_hi;
+		if (clear) valid <= 64'd0;
+		else valid[slot] <= 1'b1;
+		sample <= upper[idx];
+		collision <= idx == slot;
+		bypass <= next_hi;
 	end
-endgenerate
+	// The snapshot reader holds rd_idx for a clock, as for xr_mem.
+	wire [23:0] hi = !valid[idx] ? 24'd0 : collision ? bypass : sample;
+	assign value = {hi + {23'd0, count[8] ^ hi[0]}, count[7:0]};
+end else begin : g_parallel
+	assign value = count;
+end endgenerate
 
 assign rd_data = (rd_idx == 9'd320) ? xr_n :
                  (rd_idx == 9'd321) ? {2'b00, xr_first, 8'h00, 4'b0011, xr_ring, 8'hA5} :
-                 (rd_idx >= 9'd64)  ? xr_word : selected;
+                 (rd_idx >= 9'd64)  ? xr_word :
+                 (rd_idx >= 9'd42 && rd_idx < 9'd50) ? trap[trap_k[2:0] * 32 +: 32] : value;
 
 endmodule

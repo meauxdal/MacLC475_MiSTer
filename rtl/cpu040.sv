@@ -198,7 +198,14 @@ wire push_read = push_gap[2] && !c_ts_n && cpu_bus_req && !cpu_bus_write &&
 `else
 wire push_read = 1'b0;
 `endif
-perf_counters perf (
+`ifndef MACLC475_DEBUG
+localparam PERF_SERIAL = 0;
+`elsif MACLC475_OVERLAY
+localparam PERF_SERIAL = 0;
+`else
+localparam PERF_SERIAL = 1;
+`endif
+perf_counters #(.SERIAL(PERF_SERIAL)) perf (
 	.clk(clk), .clear(perf_clear), .freeze(perf_freeze), .page(perf_page),
 	.retire(dbg_pev[56]), .retire2(dbg_pev[57]), .core(dbg_perf),
 	.c_req(cpu_bus_req), .c_ack(cpu_bus_ack), .c_write(cpu_bus_write),
