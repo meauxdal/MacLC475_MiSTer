@@ -1,13 +1,13 @@
 # Performance work: what worked, what didn't, what's next
 
-Updated 2026-12-22 (B01 simulation, B00 board results). Details in [AP68040_changelog.md](../AP68040_changelog.md).
+Updated 2026-12-22 (B01 board results). Details in [AP68040_changelog.md](../AP68040_changelog.md).
 
 ## Goal and rules
 
 - Match a real 25 MHz LC 475. Visible target: Speedometer 4.02 Graphics ratio >= 1.00 in all five colour modes (Mono, Two, Four, Eight, Sixteen) against the Quadra 605 reference times (6.907 / 7.634 / 8.696 / 10.589 / 13.580 s, `local/speedometer-scores.xlsx` sheet Reference).
 - Do not build paths faster than silicon. The MC68040 User's Manual figures (section 10) and the real-hardware test kit (Dec 9 LC 475 captures, `docs/REAL_HW_TEST_KIT.md`) are the reference. Being too fast is a bug, but for now speed comes first.
 - Not allowed by policy: pacer holds to slow things down, a CPU clock raise, DUAL issue, a ROM line cache.
-- Room is the hard limit: A94 fit used 41,544 of 41,910 ALMs (99.1%). Under 1 ns negative setup slack is acceptable on dev builds.
+- B01 with compact counters used 40,523 of 41,910 ALMs (97%) with +0.395 ns worst setup slack. Under 1 ns negative setup slack is acceptable on dev builds.
 
 ## How to measure
 
@@ -31,7 +31,10 @@ Updated 2026-12-22 (B01 simulation, B00 board results). Details in [AP68040_chan
 | A96 | AG restart | 0.892 | 7.321 | .905 | .951 |
 | A97 | earlier instruction fetch (reverted) | 0.896 | 7.237 | .905 | .959 |
 | A99 | board run, source revision unconfirmed | 0.914 | 7.129 | .913 | .961 |
-| B00 | predicted target lookup | 0.914 | 7.135 | .913 | 1.03 (A51 scale) |
+| B00 | predicted target lookup | 0.914 | 7.135 | .913 | .963 |
+| B01 | aligned copyback RMW, compact counters | 0.916 | 7.132 | .913 | .963 |
+
+B01 at 36 MB: 7.132 / 7.839 / 8.449 / 9.783 / 12.614 s, average ratio 1.026. Mono and Two remain 225 and 205 ms over reference. No crashes reported. The B01 Norton screenshot shows both B00 and B01 relative to the Quadra 700.
 
 A99 colour times 7.129 / 7.863 / 8.479 / 9.815 / 12.610 s, average ratio 1.024. Mono and Two need another 222 and 229 ms respectively. Norton Branches 1.00, Instruction .793, Sort .959, Tree .925, Search .828. The local direct predecode commit is labelled A98.
 
