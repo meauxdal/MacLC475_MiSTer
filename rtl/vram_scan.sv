@@ -188,7 +188,11 @@ always @(posedge clk_ram) begin
 		// held no chunk is asked for, so the landings that release it have
 		// no take.)
 		if (new_line) begin
-			if (!drained) held <= 1'b1;
+			if (!drained) begin
+				held <= 1'b1;
+				// a chunk landing now still counts, or held never drains
+				if (sc_done) landed <= landed + 1'b1;
+			end
 			else start(req_addr_vid, req_bytes_vid);
 		end
 		else if (sc_done) begin
