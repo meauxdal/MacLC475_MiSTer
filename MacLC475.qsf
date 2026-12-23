@@ -49,7 +49,6 @@ set_global_assignment -name VERILOG_MACRO "CACHE_SMALL=1"
 set_global_assignment -name VERILOG_MACRO "ETHERNET_OFF=1"
 set_global_assignment -name VERILOG_MACRO "MT32PI_OFF=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_ALSA=1"
-set_global_assignment -name VERILOG_MACRO "MACLC475_DEBUG=1"
 
 source configs/framework.tcl
 set_global_assignment -name FAMILY "Cyclone V"

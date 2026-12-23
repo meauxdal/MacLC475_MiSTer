@@ -2,13 +2,18 @@
 
 A MiSTer FPGA implementation of the Macintosh LC 475.
 
-The Macintosh LC 475 ROM has an MD5 hash of 76FAB51D93F024D805FAFD8F5C8F46A3. MiSTer expects it at games/MacLC475/boot0.rom.
+## Setup
 
-ROM images are not provided.
+- An SDRAM module of 64 MB or more is required. The 68 MB and 100 MB memory settings need 128 MB.
+- The Macintosh LC 475 ROM has an MD5 hash of 76FAB51D93F024D805FAFD8F5C8F46A3. MiSTer expects it at games/MacLC475/boot0.rom. ROM images are not provided.
+- Mount a SCSI hard disk image, a CD-ROM image or a 3.5" floppy image from the OSD.
+- Memory, model and monitor changes take effect with **Apply and reset**.
 
 ## Status
 
-WIP
+Mac OS 7.5.5 runs. Speed is close to a real Quadra 605: Speedometer 4.02 rates the core 0.95 on its benchmark mix and 1.03 on its colour tests, where a Quadra 605 is 1.0.
+
+Like the LC 475 itself, the core has no FPU. Sound input, LocalTalk and the expansion slot are not implemented.
 
 ## License
 

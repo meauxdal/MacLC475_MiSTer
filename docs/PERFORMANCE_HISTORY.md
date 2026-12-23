@@ -1,6 +1,6 @@
 # Performance work: what worked, what didn't, what's next
 
-Updated 2026-12-22 (B01 board results). Details in [AP68040_changelog.md](../AP68040_changelog.md).
+Updated 2026-12-22 (B04 board results). Work is paused at B04 for the first release. Details in [AP68040_changelog.md](../AP68040_changelog.md).
 
 ## Goal and rules
 
@@ -33,6 +33,10 @@ Updated 2026-12-22 (B01 board results). Details in [AP68040_changelog.md](../AP6
 | A99 | board run, source revision unconfirmed | 0.914 | 7.129 | .913 | .961 |
 | B00 | predicted target lookup | 0.914 | 7.135 | .913 | .963 |
 | B01 | aligned copyback RMW, compact counters | 0.916 | 7.132 | .913 | .963 |
+| B02 | waiting copyback store released at line install | 0.916 | 7.121 | .913 | .963 |
+| B04 | shorter scanout grant path, smaller counters (no CPU change) | 0.915 | 7.104 | .913 | .963 |
+
+B04 at 36 MB: 7.104 / 7.800 / 8.483 / 9.806 / 12.593 s, average ratio 1.027, Benchmark Mix 0.954. Mono and Two remain 197 and 166 ms over reference. Fit and timing passed.
 
 B01 at 36 MB: 7.132 / 7.839 / 8.449 / 9.783 / 12.614 s, average ratio 1.026. Mono and Two remain 225 and 205 ms over reference. No crashes reported. The B01 Norton screenshot shows both B00 and B01 relative to the Quadra 700.
 
