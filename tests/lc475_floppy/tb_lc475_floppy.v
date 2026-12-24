@@ -48,6 +48,7 @@ module tb_lc475_floppy;
   wire [7:0] rdata;
 
   reg         img_mounted = 0;
+  reg         write_en = 0;             // the OSD's Floppy Write
   reg  [63:0] img_size = 0;
   wire [31:0] sd_lba;
   wire        sd_rd, sd_wr;
@@ -74,7 +75,7 @@ module tb_lc475_floppy;
   lc475_floppy dut (
     .clk(clk), .pll_locked(pll_locked), .mac_reset_n(1'b1),
     .sel(sel), .write(write), .addr(addr), .wdata(wdata), .rdata(rdata),
-    .img_mounted(img_mounted), .img_size(img_size), .img_readonly(1'b0),
+    .img_mounted(img_mounted), .img_size(img_size), .img_readonly(1'b0), .write_en(write_en),
     .sd_lba(sd_lba), .sd_rd(sd_rd), .sd_wr(sd_wr), .sd_ack(sd_ack),
     .sd_buff_addr(sd_buff_addr), .sd_buff_dout(sd_buff_dout), .sd_buff_wr(sd_buff_wr), .sd_buff_din(sd_buff_din),
     .sdram_sz(16'h8002), .init(!pll_locked),
@@ -326,6 +327,8 @@ module tb_lc475_floppy;
   // ------------------------------------------------------------ the run
   reg [8*8-1:0] kind;
   integer took, found, i0, b;
+  integer trk_we_n = 0;                 // cells recorded
+  always @(posedge clk) if (dut.trk_we) trk_we_n <= trk_we_n + 1;
   reg bit_;
   initial begin
     mfm = $test$plusargs("MFM");
@@ -388,9 +391,23 @@ module tb_lc475_floppy;
     read_track(1'b0, "cws0.txt", mfm ? 14000 : 11000);
     read_track(1'b1, "cws1.txt", mfm ? 14000 : 11000);
 
-    // 4. writing
+    // 4. writing: first with Floppy Write off
+    status(1'b1, 1'b0, 1'b0, 1'b1, bit_);               // $6 /WRTPRT
+    check(bit_ == 0, "4. /WRTPRT: protected with Floppy Write off", bit_);
     write_sector(found);
-    check(found, "4. the target's address field found", found);
+    check(found && trk_we_n == 0, "   a write then records nothing (cells)", trk_we_n);
+    write_en = 1; repeat (4) @(posedge clk);
+    status(1'b1, 1'b0, 1'b0, 1'b1, bit_);
+    check(bit_ == 1, "   /WRTPRT: writable at once, with Floppy Write on", bit_);
+    // ... then on, and turned off while the drive is recording
+    fork
+      begin wait (trk_we_n > 100); write_en = 0; end
+      write_sector(found);
+    join
+    check(trk_we_n > 1000, "   recorded in full, turned off part way (cells)", trk_we_n);
+    status(1'b1, 1'b0, 1'b0, 1'b1, bit_);
+    check(bit_ == 1, "   /WRTPRT: still writable just after the write", bit_);
+    check(found, "   the target's address field found", found);
     check(wmid == 0, "   no error up to the last byte", wmid);
     check(werr == 8'h01 && !dut.swim.mode[3], "   then the underrun (bit 0 alone), ACTION cleared", werr);
     read_track(wside[0], "after.txt", mfm ? 14000 : 11000);
@@ -398,6 +415,11 @@ module tb_lc475_floppy;
     step_to(wcyl - 1, wcyl); wait_ready(400, took);
     check(took >= 0, "   /READY back on the cylinder (ms)", took);
     read_track(wside[0], "reenc.txt", mfm ? 14000 : 11000);
+
+    while (!(&dut.flp_quiet)) @(posedge clk);
+    repeat (4) @(posedge clk);
+    status(1'b1, 1'b0, 1'b0, 1'b1, bit_);
+    check(bit_ == 0, "   /WRTPRT: protected 0.67 s after the write", bit_);
 
     // 5. the eject and the write-back
     i0 = sd_wr_n;

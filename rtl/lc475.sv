@@ -37,6 +37,7 @@ module lc475
 	input         nreset,
 	input         cuda_power_reset_n,
 	input         cuda_host_reset_n,
+	input         nmi_button,      // the OSD's "Interrupt (NMI)"
 	output        cuda_reset_n,
 	output        cuda_storage_ready,
 	input         ce,
@@ -269,6 +270,23 @@ reg         walker_berr;
 reg         cpu_berr;
 wire  [2:0] ipl_n;
 
+// The programmer's interrupt: level 7 until the CPU acknowledges it, so one
+// press is one interrupt.  Dropped after 2.6 ms if the CPU never answers.
+wire        nmi_ack_toggle;
+reg         nmi_req = 0, nmi_button_q = 0, nmi_ack_q = 0;
+reg  [15:0] nmi_timeout = 0;
+always @(posedge clk) begin
+	nmi_button_q <= nmi_button;
+	nmi_ack_q <= nmi_ack_toggle;
+	if (!nreset) nmi_req <= 0;
+	else if (nmi_button && !nmi_button_q) begin
+		nmi_req <= 1;
+		nmi_timeout <= 16'hFFFF;
+	end
+	else if (nmi_ack_toggle != nmi_ack_q || nmi_timeout == 0) nmi_req <= 0;
+	else nmi_timeout <= nmi_timeout - 1'd1;
+end
+
 // SCSI block port.  The engine (ncr53c96, inside iosb) talks to the block
 // cache; the cache talks to hps_io through this module's io_* / sd_buff_*
 // ports.  Reads hit in block RAM and are prefetched behind, writes are
@@ -379,7 +397,7 @@ wombat_cpu #(.AP040_HAS_FPU(AP040_HAS_FPU)) cpu (
 	.stall_hold(hps_busy),
 	.dbg_stall_flt(cpu_stall_flt),
 
-	.ipl(ipl_n),
+	.ipl(nmi_req ? 3'b000 : ipl_n),
 	.ipl_autovector(1'b1),
 	.berr(cpu_berr),
 	.cache_line_valid(cache_ram_line_valid),
@@ -411,7 +429,7 @@ wombat_cpu #(.AP040_HAS_FPU(AP040_HAS_FPU)) cpu (
 	.snoop_addr({5'd0, dma_beat_addr, 2'b00}),
 
 	.nresetout(cpu_rsto_n),
-	.nmi_ack_toggle(),
+	.nmi_ack_toggle(nmi_ack_toggle),
 	.cacr_out(),
 	.vbr_out(),
 	.debug_busy(),

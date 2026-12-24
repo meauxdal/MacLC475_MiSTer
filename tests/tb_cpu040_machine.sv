@@ -68,7 +68,10 @@ wire [31:2] vram_fast_addr;  // vram_ddr3's fast read-hit port
 wire        vram_fast_take, vram_fast_hit;
 wire [31:0] vram_fast_data;
 
+reg nmi_button = 0;
+integer nmi_reads = 0;
 lc475 #(.CDROM(0), .SONIC(0)) dut (
+    .nmi_button(nmi_button),
     .clk(clk), .nreset(nreset), .cuda_power_reset_n(nreset), .cuda_host_reset_n(nreset),
     .ce(1'b1), .clk_vid(clk), .nreset_vid(nreset), .ram_cfg(4'd0), .mon_sel(3'd0), .board_q605(1'b0),
     .dbg_sw(tb_dbg_sw), .eth_ena(1'b0), .adb_diagnostic(1'b0), .video_diagnostic(1'b0),
@@ -566,6 +569,7 @@ always @(posedge clk) begin
         if (dut.bus_req && dut.bus_ack && !dut.bus_write) begin
             if (!dut.bus_instr && dut.bus_addr < 8) vector_reads++;
             if (!dut.bus_instr && dut.bus_addr == 'h68) irq_reads++;
+            if (!dut.bus_instr && dut.bus_addr == 'h7C) nmi_reads++;
             if (!dut.bus_instr && dut.bus_addr >= 'h2000 && dut.bus_addr < 'h2010)
                 cache_reads++;
             if (dut.cpu.c_siz == 3) fill_beats++;
@@ -685,6 +689,7 @@ initial begin
     check_read('h1000, 'h11A5B6C7);
     store('h2000, 'hCAFEBABE);
     store('h68, 'h40800800); // level 2 autovector
+    store('h7C, 'h40800900); // level 7 autovector
     emit16('h203C); emit32('h80008000);
     emit16('h4E7B); emit16('h0002); // MOVEC D0,CACR
     check_read('h2000, 'hCAFEBABE);
@@ -737,9 +742,12 @@ initial begin
     check_read('h2100, 'h12345678);
     done_pc = 'h40800000 + pc;
     emit16('h4E72); emit16('h2700);
+    emit16('h60FA); // BRA back to the STOP
     expected_count = signature_slot;
     pc = 'h800;
     store('h2100, 'h12345678);
+    emit16('h4E73); // RTE
+    pc = 'h900;
     emit16('h4E73); // RTE
 
     // Repeat with platform retained lines, delayed memory and FIFO backpressure.
@@ -767,6 +775,18 @@ initial begin
         repeat (40) @(negedge clk);
         if (signatures != expected_count || irq_reads != 1)
             $fatal(1, "Interrupt/RTE execution incomplete");
+        // The OSD's NMI, with the mask at 7: one interrupt a press.
+        nmi_reads = 0;
+        for (integer press = 1; press <= 2; press++) begin
+            nmi_button = 1;
+            wait (nmi_reads == press);
+            repeat (20) @(negedge clk);
+            if (dut.nmi_req) $fatal(1, "NMI held past its acknowledge");
+            repeat (2000) @(negedge clk);
+            nmi_button = 0;
+            repeat (20) @(negedge clk);
+            if (nmi_reads != press) $fatal(1, "%0d NMIs for %0d presses", nmi_reads, press);
+        end
         if (vram_marker != 3)
             $fatal(1, "Saw %0d of 3 device markers", vram_marker);
         if (run == 0) plain_transfers = transfers;
@@ -776,7 +796,7 @@ initial begin
                  run, signatures, transfers, posts);
         runs++;
     end
-    $display("PASS: CPU040 MEMCjr execution, overlay, aliases, lanes, split access, caches, IRQ/RTE and reset (%0d runs)", runs);
+    $display("PASS: CPU040 MEMCjr execution, overlay, aliases, lanes, split access, caches, IRQ/RTE, NMI and reset (%0d runs)", runs);
     $finish;
 end
 

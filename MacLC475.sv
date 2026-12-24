@@ -57,71 +57,75 @@ wire [1:0] ar;
 `include "build_id.v"
 localparam CONF_STR = {
 	"MacLC475;UART57600:115200,MIDI;",
-	"-;",
-
-	"SC0,HDAIMGVHD,HDD (SCSI ID 0);", 	// SC remembers mounts across restarts
-	"SC1,HDAIMGVHD,HDD (SCSI ID 1);",
-	"SC4,ISOTO*CUEBINCHD,CD (SCSI ID 3);",
-	"-;",
-
 `ifdef SWIM2
-	"S6,DSKIM*DC*,3.5 Floppy;",        // S unmounts at next restart
-	"O[18],Write Protect,Off,On;",
-`endif
+	"S6,DSKIM*DC*,Floppy;",            // S unmounts at next restart
+	// Live, and off by default to keep images safe
+	"O[18],Floppy Write,Off,On;",
 	"-;",
-
+`endif
+	"SC0,HDAIMGVHD,HDD (SCSI ID 0);",  // SC remembers mounts across restarts
+	"SC1,HDAIMGVHD,HDD (SCSI ID 1);",
+	"SC4,ISOTO*CUEBINCHD,CD-ROM (SCSI ID 3);",
+	"-;",
 	"O[19],Model,LC 475,Quadra 605;",
-	"O[52:49],Memory,4MB,5MB,6MB,8MB,12MB,20MB,36MB,68MB,100MB;",
+	"O[52:49],Memory,4 MB,5 MB,6 MB,8 MB,12 MB,20 MB,36 MB,68 MB,100 MB;",
 	"-;",
-
-	"P2,Audio & Video;",
-	"P2-;",
-`ifndef VIDEO_512_OFF
-`ifdef VRAM_BRAM
-	"P2O[5],Monitor,640x480p,640x480i,512x384p;",
-`else
-	"P2O[5:4],Monitor,640x480p,640x480i,512x384p;", //  ("512x384i" via AV Control Panel?)
-`endif
-`endif
-	"P2O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
-	"P2O[13:12],Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
 
 `ifndef MT32PI_OFF
-	"P2-;",
-	"P2-,MT32-pi;",
-	"P2O[35],Use MT32-pi,Yes,No;",
-	"P2O[36],Synth,Munt,FluidSynth;",
-	"P2O[38:37],Munt ROM,MT-32 v1,MT-32 v2,CM-32L;",
-	"P2O[41:39],SoundFont,0,1,2,3,4,5,6,7;",
-	"P2O[43:42],Show Info,No,Yes,LCD-On,LCD-Auto;",
+	"P1,Audio & Video;",
+`else
+	"P1,Video;",
+`endif
+	"P1-;",
+`ifndef VIDEO_512_OFF
+`ifdef VRAM_BRAM
+	"P1O[5],Monitor,640x480p,512x384p;",
+`else
+	"P1O[5:4],Monitor,640x480p,640x480i,512x384p;", //  ("512x384i" via AV Control Panel?)
+`endif
+`endif
+	"P1O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+	"P1O[13:12],Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
+
+`ifndef MT32PI_OFF
+	"P1-;",
+	"P1-,MT32-pi;",
+	"P1O[35],Use MT32-pi,Yes,No;",
+	"H1P1O[36],Synthesizer,Munt,FluidSynth;",
+	"H2P1O[38:37],Munt ROM,MT-32 v1,MT-32 v2,CM-32L;",
+	"H3P1O[41:39],SoundFont,0,1,2,3,4,5,6,7;",
+	"H1P1O[43:42],Show info,No,Yes,LCD-On,LCD-Auto;",
 `endif
 
-	"P5,Advanced;",
-	"P5-;",
-	"P5F0,ROM,Load ROM;",
-	"P5-;",
-	"P5SC2,NVR,PRAM image;",
+	"P2,Advanced;",
+	"P2-;",
+	"P2F0,ROM,Load ROM;",
+	"P2-;",
+	"P2SC2,NVR,PRAM image;",
+	"P2R[20],Clear PRAM and reset;",
+	"P2R[21],Interrupt (NMI);",
 `ifndef ETHERNET_OFF
-	"P5-;",
-	"P5O[6],Ethernet,Off,On;",
-	"P5O[8:7],Network interface,eth0,eth1,wlan0,tap0;",
+	"P2-;",
+	"P2O[6],Ethernet,Off,On;",
+	"P2O[8:7],Network interface,eth0,eth1,wlan0,tap0;",
 `endif
-	"P5-;",
-	"P5O[17],Swap Alt/Win keys,No,Yes;",
+	"P2-;",
+	"P2O[17],Swap Alt/Win keys,No,Yes;",
+
 `ifdef MACLC475_DEBUG
-	"P9,Debug;",
+	"P3,Debug;",
 `ifdef MACLC475_OVERLAY
-	"P9O[14],Video diagnostics,Off,On;",
-	"P9O[15],ADB diagnostics,Off,On;",
-	"P9-;",
-	"P9O[46:44],Perf counters,Off,Page 0,Page 1,Page 2,Page 3,Page 4,Page 5,Page 6;",
+	"P3O[14],Video diagnostics,Off,On;",
+	"P3O[15],ADB diagnostics,Off,On;",
+	"P3-;",
+	"P3O[46:44],Perf counters,Off,Page 0,Page 1,Page 2,Page 3,Page 4,Page 5,Page 6;",
 `endif
-	"P9O[47],Perf counting,Run,Freeze;",
-	"P9T[48],Clear perf counters;",
+	"P3O[47],Perf counting,Run,Freeze;",
+	"P3T[48],Clear perf counters;",
 `endif
 	"-;",
 
-	"h1-,Changes pending;",
+	"h0-,Changes pending;",
 	"R[0],Apply and reset;",
 
 `ifndef MT32PI_OFF
@@ -152,9 +156,6 @@ localparam CONF_STR = {
 	"Video: active - CPU halted,",
 	"Video: core RGB is black;",
 	"v,0;",
-	"J,Trigger,Thumb,Button 3,Button 4,Button 5,Base 1,Base 2,Base 3;",
-	"jn,A,B,X,Y,L,R,Select,Start;",
-	"jp,B,A,Y,X,L,R,Select,Start;",
 	"V,v",`BUILD_DATE
 };
 
@@ -208,9 +209,6 @@ wire [10:0] ps2_key_m = {ps2_key[10:9], !status[17] ? key_sc :
                          key_sc == 9'h011 ? 9'h11F : key_sc == 9'h111 ? 9'h127 :
                          key_sc == 9'h11F ? 9'h011 : key_sc == 9'h127 ? 9'h111 : key_sc};
 wire [24:0] ps2_mouse;
-wire [31:0] joystick_0;                    // [3:0] R L D U, [11:4] the J buttons
-wire [15:0] joystick_l_analog_0;           // {Y, X}, signed, up and left negative
-wire [15:0] joystick_r_analog_0;           // Y [15:8] is the Firebird throttle
 
 wire        ioctl_download;
 wire [15:0] ioctl_index;
@@ -284,7 +282,10 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(VDNUM), .BLKSZ(2)) hps_io
 	.HPS_BUS(HPS_BUS),
 	.EXT_BUS(),
 	.sdram_sz(sdram_sz),
-	.status_menumask({14'd0, settings_pending, 1'b0}),
+	// 0 pending changes; 1 MT32-pi off; 2 Munt ROM hidden (off or
+	// FluidSynth); 3 SoundFont hidden (off or Munt)
+	.status_menumask({12'd0, status[35] | ~status[36], status[35] | status[36],
+	                  status[35], settings_pending}),
 	.gamma_bus(),
 
 	.buttons(buttons),
@@ -306,9 +307,6 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(VDNUM), .BLKSZ(2)) hps_io
 
 	.ps2_key(ps2_key),
 	.ps2_mouse(ps2_mouse),
-	.joystick_0(joystick_0),
-	.joystick_l_analog_0(joystick_l_analog_0),
-	.joystick_r_analog_0(joystick_r_analog_0),
 
 	.TIMESTAMP(TIMESTAMP),
 
@@ -510,6 +508,8 @@ wire reset = host_reset | ~pram_ready | ~cuda_storage_ready | ~cuda_reset_n;
 //           write, if the guest has written PRAM since the last save
 //           (the settle timer restarts on every write, so the ROM's and
 //           System's bursts coalesce into one sector save)
+//   clear : the OSD's "Clear PRAM and reset" zeroes the CUDA PRAM with the
+//           machine held in reset, then saves it
 // The machine is held in reset until the FIRST load has landed, the slot
 // reports no image, or a ~3 s backstop expires, so a missing or slow
 // image never hangs the boot.  A load that lands after that (a slow HPS,
@@ -521,15 +521,16 @@ wire reset = host_reset | ~pram_ready | ~cuda_storage_ready | ~cuda_reset_n;
 // mounting) and re-issued up to three times before the boot goes ahead
 // on defaults.
 //////////////////////////////////////////////////////////////////
-wire pram_rd, pram_wr, pram_h_we, pram_wr_stb, pram_ready, pram_force_reset;
+wire pram_rd, pram_wr, pram_h_we, pram_h_zero, pram_wr_stb, pram_ready, pram_force_reset;
 wire [6:0] pram_h_addr;
 wire [15:0] pram_h_rdata;
 cuda_pram_host #(.SYS_CLK_HZ(SYS_CLK_HZ)) pram_host (
 	.clk(clk_sys), .power_reset_n(pll_locked),
 	.img_mounted(img_mounted[VD_PRAM]), .img_size(img_size), .OSD_STATUS(OSD_STATUS),
+	.clear(status[20]),
 	.pram_ack(sd_ack[VD_PRAM]), .sd_buff_addr(sd_buff_addr), .sd_buff_wr(sd_buff_wr),
 	.pram_wr_stb(pram_wr_stb), .pram_rd(pram_rd), .pram_wr(pram_wr),
-	.pram_h_we(pram_h_we), .pram_h_addr(pram_h_addr),
+	.pram_h_we(pram_h_we), .pram_h_zero(pram_h_zero), .pram_h_addr(pram_h_addr),
 	.pram_ready(pram_ready), .pram_force_reset(pram_force_reset)
 );
 
@@ -718,6 +719,7 @@ lc475 #(.AP040_HAS_FPU(0), .CLK_HZ(SYS_CLK_HZ), .RAM_ADDR_BITS(RAM_ADDR_BITS), .
 	.cuda_host_reset_n(~host_reset),
 	.cuda_reset_n(cuda_reset_n),
 	.cuda_storage_ready(cuda_storage_ready),
+	.nmi_button(status[21]),
 	.ce(1'b1),
 	.clk_vid(clk_vid),
 	.nreset_vid(nreset_vid),
@@ -781,7 +783,7 @@ lc475 #(.AP040_HAS_FPU(0), .CLK_HZ(SYS_CLK_HZ), .RAM_ADDR_BITS(RAM_ADDR_BITS), .
 	.timestamp(TIMESTAMP),
 	.pram_h_we(pram_h_we),
 	.pram_h_addr(pram_h_addr),
-	.pram_h_wdata(sd_buff_dout),
+	.pram_h_wdata(pram_h_zero ? 16'h0000 : sd_buff_dout),
 	.pram_h_rdata(pram_h_rdata),
 	.pram_wr_stb(pram_wr_stb),
 
@@ -1085,18 +1087,12 @@ wire  [1:0] sc_widx;
 wire [31:0] sc_wdata;
 
 `ifdef SWIM2
-// Floppy lock acts like the disk's write-protect tab: the loader samples it
-// together with the image's read-only flag when a disk is inserted, so
-// toggling it affects the next insert, never the disk the guest has mounted.
-// No reset needed, so it stays out of settings_pending.
-wire floppy_lock = status[18];
-
 lc475_floppy floppy (
 	.clk(clk_sys), .pll_locked(pll_locked), .mac_reset_n(!reset),
 	.sel(floppy_sel), .write(floppy_write), .addr(floppy_addr),
 	.wdata(floppy_wdata), .rdata(floppy_rdata),
 	.img_mounted(img_mounted[VD_FLOPPY]), .img_size(img_size),
-	.img_readonly(img_readonly | floppy_lock),
+	.img_readonly(img_readonly), .write_en(status[18]),
 	.sd_lba(sd_lba[VD_FLOPPY]), .sd_rd(sd_rd[VD_FLOPPY]), .sd_wr(sd_wr[VD_FLOPPY]),
 	.sd_ack(sd_ack[VD_FLOPPY]), .sd_buff_addr(sd_buff_addr[7:0]), .sd_buff_dout(sd_buff_dout),
 	.sd_buff_wr(sd_buff_wr), .sd_buff_din(sd_buff_din[VD_FLOPPY]),

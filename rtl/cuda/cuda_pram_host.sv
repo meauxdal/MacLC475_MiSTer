@@ -4,6 +4,7 @@ module cuda_pram_host #(parameter integer SYS_CLK_HZ = 25_000_000) (
     input img_mounted,
     input [63:0] img_size,
     input OSD_STATUS,
+    input clear,               // rising edge: zero the PRAM and reset
     input pram_ack,
     input [12:0] sd_buff_addr,
     input sd_buff_wr,
@@ -11,17 +12,23 @@ module cuda_pram_host #(parameter integer SYS_CLK_HZ = 25_000_000) (
     output reg pram_rd = 0,
     output reg pram_wr = 0,
     output pram_h_we,
+    output pram_h_zero,        // this write is the clear's: data 0
     output [6:0] pram_h_addr,
     output reg pram_ready = 0,
     output reg pram_force_reset = 0
  );
 
 localparam [2:0] P_IDLE = 3'd0, P_LD_RD = 3'd1, P_LD_KICK = 3'd2, P_LD_DAT = 3'd3,
-                 P_SV_WR = 3'd4, P_SV_DAT = 3'd5, P_RST = 3'd6;
+                 P_SV_WR = 3'd4, P_SV_DAT = 3'd5, P_RST = 3'd6,
+                 P_CLR = 3'd7;
 reg   [2:0] pst = P_IDLE;
+reg   [6:0] pram_clr_addr = 0;
+reg         pram_clr_pending = 0, old_clear = 0;
 // the load's words go into the CUDA PRAM as they arrive (words 128+ are the pad)
-assign pram_h_we = (pst == P_LD_DAT) && pram_ack && sd_buff_wr && (sd_buff_addr[12:7] == 6'd0);
-assign pram_h_addr = sd_buff_addr[6:0];
+assign pram_h_zero = (pst == P_CLR);
+assign pram_h_we = pram_h_zero ||
+                   ((pst == P_LD_DAT) && pram_ack && sd_buff_wr && (sd_buff_addr[12:7] == 6'd0));
+assign pram_h_addr = pram_h_zero ? pram_clr_addr : sd_buff_addr[6:0];
 reg         pram_ena = 0;              // an image is mounted (size != 0)
 reg         pram_dirty = 0;            // the guest wrote PRAM since the last save
 reg         pram_load_pending = 0, pram_flush_pending = 0;
@@ -45,12 +52,15 @@ always @(posedge clk) begin
 		pram_load_pending <= 0; pram_flush_pending <= 0;
 		pram_ms_div <= 0;
 		pram_settle <= 0; pram_ld_wd <= 0; pram_ld_try <= 0; pram_rdy_cnt <= 0;
+		pram_clr_addr <= 0; pram_clr_pending <= 0; old_clear <= 0;
 		pram_rst_hold <= 0; old_pack <= 0; old_osd <= 0; old_pmnt <= 0;
 	end
 	else begin
 		old_pack <= pram_ack;
 		old_osd  <= OSD_STATUS;
 		old_pmnt <= img_mounted;
+		old_clear <= clear;
+		if (clear && !old_clear) pram_clr_pending <= 1'b1;
 		pram_ms_div <= pram_ms ? 16'd0 : pram_ms_div + 1'b1;
 
 		if (pram_wr_stb) pram_dirty <= 1'b1;
@@ -81,6 +91,10 @@ always @(posedge clk) begin
 			if (pram_load_pending) begin
 				pram_load_pending <= 0; pram_rd <= 1'b1;
 				pram_ld_wd <= 0; pram_ld_try <= 0; pst <= P_LD_RD;
+			end
+			else if (pram_clr_pending) begin
+				pram_clr_pending <= 0; pram_clr_addr <= 0;
+				pram_force_reset <= 1'b1; pram_rst_hold <= 7'd127; pst <= P_CLR;
 			end
 			else if (pram_flush_pending) begin
 				// a guest write from here on makes the image dirty again and
@@ -120,6 +134,13 @@ always @(posedge clk) begin
 		// ---- SAVE: the CUDA PRAM read out through the host port ----
 		P_SV_WR:  if (pram_ack) begin pram_wr <= 1'b0; pst <= P_SV_DAT; end
 		P_SV_DAT: if (old_pack && !pram_ack) pst <= P_IDLE;
+
+		// ---- CLEAR: the machine held in reset, then the zeroed PRAM saved ----
+		P_CLR: begin
+			pram_rst_hold <= 7'd127;
+			pram_clr_addr <= pram_clr_addr + 1'b1;
+			if (&pram_clr_addr) begin pram_flush_pending <= pram_ena; pst <= P_IDLE; end
+		end
 
 		P_RST: begin pram_force_reset <= 1'b1; pram_rst_hold <= 7'd127; pst <= P_IDLE; end
 		default: pst <= P_IDLE;

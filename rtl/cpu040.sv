@@ -224,7 +224,11 @@ assign walker_we      = 1'b0;
 assign walker_addr    = 32'd0;
 assign walker_wdat    = 32'd0;
 assign nresetout      = c_rsto_n;
-assign nmi_ack_toggle = 1'b0;
+// flips at each level 7 interrupt acknowledge
+reg nmi_ack = 0;
+always @(posedge clk)
+	if (nreset && c_a_oe && !c_ts_n && c_tt == 2'b11 && c_tm == 3'd7) nmi_ack <= !nmi_ack;
+assign nmi_ack_toggle = nmi_ack;
 assign cacr_out       = 32'd0;
 assign vbr_out        = 32'd0;
 assign debug_fault    = 1'b0;

@@ -48,6 +48,7 @@ module lc475_floppy (
   input         img_mounted,
   input  [63:0] img_size,
   input         img_readonly,
+  input         write_en,              // the OSD's Floppy Write, live
   output [31:0] sd_lba,
   output        sd_rd,
   output        sd_wr,
@@ -103,12 +104,24 @@ module lc475_floppy (
   wire        drv_sense;
   assign rd = enbl1_n ? 1'b1 : drv_sense;
 
+  // /WRTPRT, which also gates the drive's recording.  A change of write_en
+  // waits for 0.67 s with nothing recorded, so it never cuts into a write;
+  // the chain behind the drive follows the image's own flag, so what was
+  // recorded before a change to Off still reaches the card.
+  reg         flp_write = 0;
+  reg  [23:0] flp_quiet = 24'hFFFFFF;
+  always @(posedge clk) begin
+    if (trk_we) flp_quiet <= 0;
+    else if (!(&flp_quiet)) flp_quiet <= flp_quiet + 1'd1;
+    else flp_write <= write_en;
+  end
+
   se30_fdhd drive (
     .clk(clk), .c16_en(c16_en), .reset_n(flp_reset_n),
     .enbl_n(enbl1_n), .ph(ph_pin), .sel(hdsel),
     .sense(drv_sense), .disk_in(disk_in), .eject(disk_eject),
     .cyl(disk_cyl), .trk_cyl(trk_cyl), .trk_valid(trk_valid), .trk_addr(trk_addr), .trk_side(trk_side), .trk_bit(trk_bit),
-    .hd(img_hd), .wprot(flp_readonly), .wrreq_n(wrreq_n), .wrdata(wrdata),
+    .hd(img_hd), .wprot(flp_readonly || !flp_write), .wrreq_n(wrreq_n), .wrdata(wrdata),
     .trk_we(trk_we), .trk_wbit(trk_wbit), .trk_cells(trk_cells),
     .arc_done(arc_done), .arc_side(arc_side), .arc_start(arc_start), .arc_end(arc_end), .arc_whole(arc_whole),
     .dbg());
