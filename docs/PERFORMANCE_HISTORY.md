@@ -47,6 +47,29 @@ A99 colour times 7.129 / 7.863 / 8.479 / 9.815 / 12.610 s, average ratio 1.024. 
 
 A92 Speedometer ratios: Mono 0.943, Two 0.950, Four, Eight and Sixteen above 1.0 (colour average 1.004). Speedometer's CPU score was 1.40 through A51 and 1.03 from A84 on; the cause is not recorded here (the pacer, entries 3-4, holds instructions to their manual clocks). For reference, a real Q605 scores Graphics 1.00 and CPU 0.88.
 
+### B10 beside the real LC 475
+
+Speedometer 4.02's own comparison window, 2026-12-25: B10 and the `LC475` record in `Machine Records Master`. Quadra 605 = 1.0. The real machine ran only the 8-bit colour test.
+
+| Test | B10 | Real LC 475 | Difference |
+|---|---|---|---|
+| Benchmark Mix average | 0.95 | 1.01 | -6% |
+| Towers | 1.06 | 1.01 | +5% |
+| Permutations | 1.03 | 0.98 | +5% |
+| Puzzle | 0.98 | 1.02 | -4% |
+| Quicksort | 0.96 | 1.00 | -4% |
+| KWhetstones | 0.93 | 0.99 | -6% |
+| Int. Matrix | 0.94 | 1.00 | -6% |
+| Queens | 0.91 | 0.98 | -7% |
+| Dhrystones | 0.96 | 1.08 | -11% |
+| Bubble Sort | 0.89 | 1.00 | -11% |
+| Sieve | 0.87 | 1.02 | -15% |
+| 8-bit colour | 1.08 | 0.99 | +9% |
+| CPU | 1.05 | 0.88 | +19% |
+| Graphics | 0.92 | 1.01 | -9% |
+| Math | 4.43 | 4.69 | -6% |
+| PR | 1.24 | 1.16 | +7% |
+
 ## What worked
 
 CPU (ap68040, `rtl/ap68040_faster/rtl`):
