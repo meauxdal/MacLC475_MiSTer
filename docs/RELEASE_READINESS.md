@@ -22,7 +22,9 @@ B05 (dbb00ac) has only the first two changes. It missed timing on the HDMI clock
 
 ## Before release
 
-- [x] Build the candidate. All setup and hold slacks positive. B10 (2fdd616, 2026-12-25, seed 40): worst setup +0.269 ns (HDMI), 75 MHz +0.638, worst hold +0.214, 39,617 ALMs, 420 RAM blocks. The normal report covers the 100 C corner only.
+- [x] Build the candidate. All setup and hold slacks positive. B10 (2fdd616, 2026-12-25, seed 40): worst setup +0.269 ns (HDMI), 75 MHz +0.638, worst hold +0.214, 39,617 ALMs, 420 RAM blocks. The normal report covers the 100 C corner only; a separate check of all four corners is clean too: worst setup +0.121 ns (HDMI) and 75 MHz +0.299, both at slow -40 C, worst hold +0.081 at fast -40 C.
+- [x] Simulation regressions at 0a9ffac (same RTL as B10): CPU, MMU, memory sweep, timing, scanout, sound, PRAM, ADB, VIA and floppy all pass. `tests/tb_dafb_ntsc.sv` fails on its own stale starting value since b3f5713 and passes with that corrected. The video startup guard bench was not run.
+- Test B10 itself. The B11 on both MiSTers is a second copy of B08, which missed timing, and B09 is a second copy of B07.
 - [ ] One Norton and one Speedometer run match B04.
 - [ ] Heap check: after a full Speedometer run, `hc` in MacsBug is clean before saving and again before closing. A97 left a corrupt heap here; the cause was never found and the later builds have not been checked.
 - [ ] Soak: extended normal use on the same RBF without a crash, with cold boots, resets and changes of monitor mode and memory size.
