@@ -26,12 +26,12 @@ B05 (dbb00ac) has only the first two changes. It missed timing on the HDMI clock
 - [x] Simulation regressions at 0a9ffac (same RTL as B10): CPU, MMU, memory sweep, timing, scanout, sound, PRAM, ADB, VIA and floppy all pass. `tests/tb_dafb_ntsc.sv` fails on its own stale starting value since b3f5713 and passes with that corrected. The video startup guard bench was not run.
 - Test B10, the highest tag on both MiSTers. B09 and B11 were second copies of B07 and B08 (which missed timing), deleted from both on 2026-12-25; the next build may be tagged B11 again.
 - [x] One Norton and one Speedometer run match B04. B10 on the living room MiSTer at 36 MB, 2026-12-25: every Norton CPU figure is the same as B04 (0.913 overall) and Video is 0.964 (0.963). Speedometer Graphics 0.916, CPU 1.049, Benchmark Mix 0.954, colour average 1.027 (Mono 0.973, Two 0.978, Four 1.030, Eight 1.079, Sixteen 1.075). The largest Norton drop is DrawText, 0.815 to 0.810.
-- [ ] Heap check: after a full Speedometer run, `hc` in MacsBug is clean, and Speedometer then saves and quits without a fault. A97 crashed on a save and quit, not on a save alone, with a corrupt Speedometer heap; the cause was never found. B10 so far (2026-12-25): Speedometer's heap is ok after a full run, and the Finder's heap was ok 71 seconds later. Whether Speedometer had saved and quit in between is not recorded.
+- [x] Heap check: `hc` in MacsBug is clean around a save and a quit in Speedometer. B10, 2026-12-25: six checks, all ok, no crash. They were Speedometer after a full run, then the Finder; Speedometer after a save and before a quit, then the Finder after that quit; Speedometer before a save and quit together, then the Finder after that quit. A97 crashed here after the save, while returning to the Finder, with a corrupt Speedometer heap; the cause was never found.
 - [ ] Soak: extended normal use on the same RBF without a crash, with cold boots, resets and changes of monitor mode and memory size.
 - [ ] Floppy: with Floppy Write off, a disk mounts locked. With it on, on a disposable disk, create a folder, eject, remount and find it there.
 - [ ] Clear PRAM and reset: the machine restarts on default settings and they stick after a core reload.
 - [ ] PRAM image picked while the Mac runs: the Mac keeps running, **Changes pending** shows, and **Apply and reset** brings it up on the new PRAM.
-- [ ] Interrupt (NMI): one press enters MacsBug once, and `g` resumes.
+- [x] Interrupt (NMI): one press enters MacsBug once, and `g` resumes. Used for all six heap checks on B10.
 - [ ] CD-ROM mounts and reads with stock Main.
 - [ ] The RBF goes in `releases/MacLC475_YYYYMMDD.rbf`, unchanged from the one that was soaked.
 
