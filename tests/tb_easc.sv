@@ -292,6 +292,23 @@ initial begin
 	wr8(12'h806, 8'hE0);
 	wr16(12'hF06, 16'h7F00); wr16(12'hF26, 16'h007F);
 
+	// ---- the ROM's tone loop ($40845EAC): a byte to each FIFO, then $804 bit 1
+	// ($408BD410), until the FIFOs are full
+	wr8(12'h803, 8'h80); wr8(12'h803, 8'h00);
+	check_reg("tone: empty", 12'h804, 8'h0F);
+	n0 = 0;
+	do begin
+		wr8(12'h000, 8'h80); wr8(12'h400, 8'h80);
+		n0++;
+		rd8(12'h804, d);
+		if (n0 == 600) expect_eq("tone: above half", d, 8'h00);
+	end while (!d[1] && n0 < 1200);
+	expect_eq("tone: loop leaves when full", d, 8'h0A);
+	t0 = $time;
+	do rd8(12'h804, d); while (d != 8'h00 && $time - t0 < 1_000_000);
+	expect_eq("tone: not full after a pop", d, 8'h00);
+	wr8(12'h803, 8'h80); wr8(12'h803, 8'h00);
+
 	// ---- interrupt: the ROM's FIFO test for a $B0 part ($40849D94) -----------
 	wr16(12'hF04, 16'h3FDB); wr16(12'hF24, 16'h3FDB);     // 11 kHz
 	wr8(12'h803, 8'h80); wr8(12'h803, 8'h00);

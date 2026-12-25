@@ -44,8 +44,8 @@
 //                   non-zero version.
 //    $802 control   stored, no function here [EST].
 //    $803 bit 7     clears both FIFOs [ROM $40845C90 pulses it].
-//    $804 status    LIVE, read-only: bit 0 A half-empty, 1 A empty,
-//                   2 B half-empty, 3 B empty.  [ROM] $40849D74 waits for
+//    $804 status    LIVE, read-only: bit 0 A half-empty, 1 A full or empty,
+//                   2 B half-empty, 3 B full or empty.  [ROM] $40849D74 waits for
 //                   exactly $0F on an idle chip; the chime waits on bit 2 to
 //                   write and on bit 3 to finish.  A read clears the
 //                   interrupt [EST, as before].
@@ -145,7 +145,9 @@ reg [10:0] cap_a, cap_b;               // 0..1024
 
 wire half_a = (cap_a < 11'd512);
 wire half_b = (cap_b < 11'd512);
-wire [7:0] fifo_stat = {4'b0, (cap_b == 0), half_b, (cap_a == 0), half_a};
+// The tone loop fills both FIFOs until bit 1 is set [ROM $45EAC, $BD410].
+wire [7:0] fifo_stat = {4'b0, (cap_b == 0 || cap_b == 1024), half_b,
+                              (cap_a == 0 || cap_a == 1024), half_a};
 
 //----------------------------------------------------------------------------
 // CPU write lane drain (FIFO mode only)

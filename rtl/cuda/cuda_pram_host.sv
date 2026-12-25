@@ -108,7 +108,8 @@ always @(posedge clk) begin
 			if (pram_ack) begin pram_rd <= 1'b0; pram_ld_wd <= 0; pst <= P_LD_DAT; end
 			else if (pram_ld_wd == PRAM_LD_WD) begin
 				pram_ld_wd <= 0;
-				if (pram_ld_try == 2'd3) begin      // give up: boot on defaults
+				if (pram_ld_try == 2'd3) begin      // give up: boot on defaults, and
+					pram_ena <= 0; pram_flush_pending <= 0;   // keep the saved PRAM
 					pram_rd <= 1'b0; pram_ready <= 1'b1; pst <= P_IDLE;
 				end
 				else begin                          // drop and re-arm the request
@@ -127,7 +128,8 @@ always @(posedge clk) begin
 				else begin pram_ready <= 1'b1; pst <= P_IDLE; end
 			end
 			else if (pram_ld_wd == PRAM_LD_WD) begin
-				pram_ld_wd <= 0; pram_ready <= 1'b1; pst <= P_IDLE;   // wedged ack: boot as-is
+				pram_ena <= 0; pram_flush_pending <= 0;       // wedged ack: the same
+				pram_ld_wd <= 0; pram_ready <= 1'b1; pst <= P_IDLE;
 			end
 			else if (pram_ms) pram_ld_wd <= pram_ld_wd + 1'b1;
 
