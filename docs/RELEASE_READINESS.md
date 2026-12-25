@@ -26,6 +26,7 @@ B05 (dbb00ac) has only the first two changes. It missed timing on the HDMI clock
 - [ ] Soak: extended normal use on the same RBF without a crash, with cold boots, resets and changes of monitor mode and memory size.
 - [ ] Floppy: with Floppy Write off, a disk mounts locked. With it on, on a disposable disk, create a folder, eject, remount and find it there.
 - [ ] Clear PRAM and reset: the machine restarts on default settings and they stick after a core reload.
+- [ ] PRAM image picked while the Mac runs: the Mac keeps running, **Changes pending** shows, and **Apply and reset** brings it up on the new PRAM.
 - [ ] Interrupt (NMI): one press enters MacsBug once, and `g` resumes.
 - [ ] CD-ROM mounts and reads with stock Main.
 - [ ] The RBF goes in `releases/MacLC475_YYYYMMDD.rbf`, unchanged from the one that was soaked.

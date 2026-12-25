@@ -1,5 +1,6 @@
 // cuda_pram_host: load at mount, save after a guest write, and the OSD's
-// "Clear PRAM and reset", with and without an image mounted.
+// "Clear PRAM and reset", with and without an image mounted.  An image
+// picked in the OSD while the machine runs waits for the next reset.
 `timescale 1ns/1ps
 module tb_cuda_pram_host;
 reg clk = 0;
@@ -10,12 +11,17 @@ reg         power = 0, mounted = 0, osd = 0, clear = 0, ack = 0, buff_wr = 0, gu
 reg  [63:0] size = 0;
 reg  [12:0] buff_addr = 0;
 reg  [15:0] buff_dout = 0;
-wire        rd, wr, h_we, h_zero, ready, force_reset;
+wire        rd, wr, h_we, h_zero, ready, force_reset, pending;
+reg         button = 0;                 // "Apply and reset"
+// as in the top: the CUDA's reset, and the machine's
+wire        host_reset = button | force_reset;
+wire        machine_reset = host_reset | ~ready;
 wire  [6:0] h_addr;
 // 25 clocks to the millisecond keeps the timers short
 cuda_pram_host #(.SYS_CLK_HZ(25_000)) dut (
 	.clk(clk), .power_reset_n(power), .img_mounted(mounted), .img_size(size),
-	.OSD_STATUS(osd), .clear(clear), .pram_ack(ack), .sd_buff_addr(buff_addr),
+	.OSD_STATUS(osd), .clear(clear), .machine_reset(machine_reset), .pram_pending(pending),
+	.pram_ack(ack), .sd_buff_addr(buff_addr),
 	.sd_buff_wr(buff_wr), .pram_wr_stb(guest_wr), .pram_rd(rd), .pram_wr(wr),
 	.pram_h_we(h_we), .pram_h_zero(h_zero), .pram_h_addr(h_addr),
 	.pram_ready(ready), .pram_force_reset(force_reset));
@@ -36,6 +42,7 @@ initial forever begin
 	if ((rd || wr) && !no_ack) begin : sector
 		reg is_rd; is_rd = rd;
 		repeat (30) @(posedge clk);
+		if (rd || wr) begin             // not dropped meanwhile
 		#1 ack = 1;
 		for (i = 0; i < 256; i = i + 1) begin
 			buff_addr = i; buff_dout = card[i];
@@ -47,6 +54,7 @@ initial forever begin
 		wait (!stuck);
 		ack = 0;
 		if (is_rd) loads = loads + 1; else saves = saves + 1;
+		end
 	end
 end
 
@@ -73,6 +81,39 @@ task start(input [63:0] bytes);
 		wait (ready); repeat (50) @(posedge clk);
 	end
 endtask
+
+// a new file, known by its words; picked in the OSD, which Main closes just
+// before it reports the mount
+task file(input [15:0] base);
+	integer k; begin for (k = 0; k < 256; k = k + 1) card[k] = k < 128 ? base + k : 0; end
+endtask
+function integer pram_is(input [15:0] base);
+	integer k; reg [15:0] e;
+	begin pram_is = 1; for (k = 0; k < 128; k = k + 1) begin e = base + k; if (pram[k] !== e) pram_is = 0; end end
+endfunction
+function integer card_is(input [15:0] base);
+	integer k; reg [15:0] e;
+	begin card_is = 1; for (k = 0; k < 128; k = k + 1) begin e = base + k; if (card[k] !== e) card_is = 0; end end
+endfunction
+task pick(input [63:0] bytes);
+	begin
+		#1 osd = 1; repeat (3000) @(posedge clk); #1 osd = 0; repeat (200) @(posedge clk);
+		#1 size = bytes; mounted = 1; repeat (100) @(posedge clk); #1 mounted = 0;
+		repeat (20) @(posedge clk);
+	end
+endtask
+// press the button; the CUDA must not run before the load is in
+integer early;
+task apply(input [15:0] base, input integer len);
+	integer k;
+	begin
+		early = 0; #1 button = 1; repeat (4) @(posedge clk); #1 button = 0;
+		for (k = 0; k < len; k = k + 1) begin
+			@(negedge clk); if (!host_reset && !pram_is(base)) early = early + 1;
+		end
+	end
+endtask
+integer l0, s0, r0;
 
 initial begin
 	start(512);
@@ -121,6 +162,55 @@ initial begin
 	#1 guest_wr = 1; @(posedge clk); #1 guest_wr = 0; pram[5] = 16'hBEEF;
 	repeat (25 * 2100 + 3000) @(posedge clk);
 	check(loads == 1 && saves == 1 && card[5] == 16'hBEEF, "a good mount saves again");
+
+	// picked while the machine runs
+	start(512); l0 = loads; s0 = saves; r0 = resets;
+	pick(512); file(16'h2000); repeat (3000) @(posedge clk);
+	check(pending && loads == l0 && resets == r0 && !machine_reset && pram_is(16'hA500), "picked: pending, nothing loaded or reset");
+	#1 guest_wr = 1; @(posedge clk); #1 guest_wr = 0;
+	repeat (25 * 2100 + 3000) @(posedge clk);
+	#1 osd = 1; repeat (3000) @(posedge clk); #1 osd = 0;
+	check(saves == s0 && card_is(16'h2000) && pending, "the running PRAM is not saved to it");
+	apply(16'h2000, 6000);
+	check(!pending && loads == l0 + 1 && pram_is(16'h2000), "the reset loads it");
+	check(early == 0 && !machine_reset, "the CUDA held until it was in, then released");
+	#1 guest_wr = 1; @(posedge clk); #1 guest_wr = 0; pram[7] = 16'hCAFE;
+	repeat (25 * 2100 + 3000) @(posedge clk);
+	check(saves == s0 + 1 && card[7] == 16'hCAFE, "it then takes saves");
+
+	// picked, then ejected
+	start(512); l0 = loads;
+	pick(512); check(pending, "picked again");
+	pick(0); check(!pending, "ejected: no longer pending");
+	apply(16'hA500, 4000);
+	check(loads == l0 && saves == 0 && pram_is(16'hA500) && !machine_reset, "the reset then loads nothing");
+
+	// picked, then cleared
+	start(512); l0 = loads; r0 = resets;
+	pick(512); file(16'h3000);
+	#1 clear = 1; repeat (4) @(posedge clk); #1 clear = 0; repeat (8000) @(posedge clk);
+	check(!pending && resets == r0 + 1 && saves == 1 && loads == l0 && !machine_reset, "picked, then cleared: one save, one reset");
+	check(nonzero_pram(0) == 0 && nonzero_card(0) == 0, "the zeros are in the picked image");
+
+	// picked, and never served
+	start(512); pick(512); file(16'h4000); no_ack = 1;
+	#1 button = 1; repeat (4) @(posedge clk); #1 button = 0; repeat (2000) @(posedge clk);
+	check(machine_reset && !pending, "never served: held at first");
+	repeat (25 * 9000) @(posedge clk);
+	check(!machine_reset && pram_is(16'hA500), "released in the end, the PRAM as it was");
+	no_ack = 0;
+	#1 guest_wr = 1; @(posedge clk); #1 guest_wr = 0; repeat (25 * 2100 + 3000) @(posedge clk);
+	check(saves == 0 && card_is(16'h4000), "the file never written");
+
+	// a mount while a save waits
+	start(512); no_ack = 1;
+	#1 guest_wr = 1; @(posedge clk); #1 guest_wr = 0; osd = 1; repeat (100) @(posedge clk);
+	check(wr, "a save waits");
+	#1 size = 512; mounted = 1; repeat (100) @(posedge clk); #1 mounted = 0; osd = 0;
+	file(16'h5000); no_ack = 0; repeat (25 * 2100 + 3000) @(posedge clk);
+	check(!wr && saves == 0 && card_is(16'h5000) && pending, "dropped at the mount, the new file untouched");
+	apply(16'h5000, 6000);
+	check(pram_is(16'h5000) && early == 0 && !machine_reset, "which then loads");
 	if (fails == 0) $display("==== PASS"); else $display("==== FAIL: %0d", fails);
 	$finish;
 end

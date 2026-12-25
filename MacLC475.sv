@@ -503,7 +503,9 @@ wire reset = host_reset | ~pram_ready | ~cuda_storage_ready | ~cuda_reset_n;
 // scheme, without the Egret's staging copy: CUDA PRAM is the only
 // copy and the host port writes and reads it in place).
 //   load  : when the image mounts (img_mounted[2], size != 0) -- one
-//           sd_rd of LBA 0, the 128 words landing straight in the CUDA PRAM
+//           sd_rd of LBA 0, the 128 words landing straight in the CUDA PRAM.
+//           An image picked in the OSD while the machine runs waits for the
+//           next reset, with "Changes pending" shown until then
 //   flush : when the OSD opens, or ~2 s after the guest's last PRAM
 //           write, if the guest has written PRAM since the last save
 //           (the settle timer restarts on every write, so the ROM's and
@@ -512,22 +514,23 @@ wire reset = host_reset | ~pram_ready | ~cuda_storage_ready | ~cuda_reset_n;
 //           machine held in reset, then saves it
 // The machine is held in reset until the FIRST load has landed, the slot
 // reports no image, or a ~3 s backstop expires, so a missing or slow
-// image never hangs the boot.  A load that lands after that (a slow HPS,
-// or a manual re-mount from the OSD) writes the CUDA PRAM under the running
-// ROM and then pulses a machine reset, so the machine comes up on the
-// loaded PRAM.  The request handshake is the SCSI one: drop rd/wr when
+// image never hangs the boot.  A load that lands after that (a slow HPS)
+// writes the CUDA PRAM under the running ROM and then pulses a machine
+// reset, so the machine comes up on the loaded PRAM.
+// The request handshake is the SCSI one: drop rd/wr when
 // sd_ack rises, the sector is done when it falls.  The read is watchdogged
 // (the HPS is busiest at core start, with the ROM download and every slot
 // mounting) and re-issued up to three times before the boot goes ahead
 // on defaults.
 //////////////////////////////////////////////////////////////////
 wire pram_rd, pram_wr, pram_h_we, pram_h_zero, pram_wr_stb, pram_ready, pram_force_reset;
+wire pram_pending;
 wire [6:0] pram_h_addr;
 wire [15:0] pram_h_rdata;
 cuda_pram_host #(.SYS_CLK_HZ(SYS_CLK_HZ)) pram_host (
 	.clk(clk_sys), .power_reset_n(pll_locked),
 	.img_mounted(img_mounted[VD_PRAM]), .img_size(img_size), .OSD_STATUS(OSD_STATUS),
-	.clear(status[20]),
+	.clear(status[20]), .machine_reset(reset), .pram_pending(pram_pending),
 	.pram_ack(sd_ack[VD_PRAM]), .sd_buff_addr(sd_buff_addr), .sd_buff_wr(sd_buff_wr),
 	.pram_wr_stb(pram_wr_stb), .pram_rd(pram_rd), .pram_wr(pram_wr),
 	.pram_h_we(pram_h_we), .pram_h_zero(pram_h_zero), .pram_h_addr(pram_h_addr),
@@ -694,6 +697,7 @@ end
 // Only settings latched under reset need the pending indicator.
 assign settings_pending = (ram_cfg != ram_cfg_osd)
 	|| (board_q605 != status[19])
+	|| pram_pending
 `ifndef VIDEO_512_OFF
 	|| (monitor != monitor_osd)
 `endif

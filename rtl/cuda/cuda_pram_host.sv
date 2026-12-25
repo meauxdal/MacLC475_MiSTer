@@ -5,6 +5,7 @@ module cuda_pram_host #(parameter integer SYS_CLK_HZ = 25_000_000) (
     input [63:0] img_size,
     input OSD_STATUS,
     input clear,               // rising edge: zero the PRAM and reset
+    input machine_reset,       // the machine is held in reset
     input pram_ack,
     input [12:0] sd_buff_addr,
     input sd_buff_wr,
@@ -15,7 +16,8 @@ module cuda_pram_host #(parameter integer SYS_CLK_HZ = 25_000_000) (
     output pram_h_zero,        // this write is the clear's: data 0
     output [6:0] pram_h_addr,
     output reg pram_ready = 0,
-    output reg pram_force_reset = 0
+    output reg pram_force_reset = 0,
+    output reg pram_pending = 0  // a picked image waits for the next reset
  );
 
 localparam [2:0] P_IDLE = 3'd0, P_LD_RD = 3'd1, P_LD_KICK = 3'd2, P_LD_DAT = 3'd3,
@@ -29,7 +31,8 @@ assign pram_h_zero = (pst == P_CLR);
 assign pram_h_we = pram_h_zero ||
                    ((pst == P_LD_DAT) && pram_ack && sd_buff_wr && (sd_buff_addr[12:7] == 6'd0));
 assign pram_h_addr = pram_h_zero ? pram_clr_addr : sd_buff_addr[6:0];
-reg         pram_ena = 0;              // an image is mounted (size != 0)
+reg         pram_sel = 0;              // an image is mounted (size != 0)
+reg         pram_ena = 0;              // ... and loaded, so it takes saves
 reg         pram_dirty = 0;            // the guest wrote PRAM since the last save
 reg         pram_load_pending = 0, pram_flush_pending = 0;
 // the three timers count milliseconds from one shared prescaler
@@ -41,9 +44,14 @@ reg   [1:0] pram_ld_try = 0;
 reg  [11:0] pram_rdy_cnt = 0;          // ready backstop
 reg   [6:0] pram_rst_hold = 0;
 reg         old_pack = 0, old_osd = 0, old_pmnt = 0;
+reg   [9:0] osd_recent = 0;            // ms since the OSD closed, counting down
+wire        pram_mount = img_mounted && !old_pmnt;
+// Main closes the OSD just before it reports the file picked in it
+wire        pram_picked = OSD_STATUS || (osd_recent != 0);
 localparam [11:0] PRAM_SETTLE  = 12'd2000;   // ms
 localparam [11:0] PRAM_LD_WD   = 12'd2000;   // ms per load attempt
 localparam [11:0] PRAM_RDY_MAX = 12'd3000;   // ms backstop
+localparam  [9:0] OSD_RECENT   = 10'd1000;   // ms after the OSD closed that still make a mount a pick
 
 always @(posedge clk) begin
 	if (!power_reset_n) begin
@@ -54,6 +62,7 @@ always @(posedge clk) begin
 		pram_settle <= 0; pram_ld_wd <= 0; pram_ld_try <= 0; pram_rdy_cnt <= 0;
 		pram_clr_addr <= 0; pram_clr_pending <= 0; old_clear <= 0;
 		pram_rst_hold <= 0; old_pack <= 0; old_osd <= 0; old_pmnt <= 0;
+		pram_sel <= 0; pram_pending <= 0; osd_recent <= 0;
 	end
 	else begin
 		old_pack <= pram_ack;
@@ -65,11 +74,9 @@ always @(posedge clk) begin
 
 		if (pram_wr_stb) pram_dirty <= 1'b1;
 
-		if (img_mounted && !old_pmnt) begin
-			pram_ena <= (img_size != 0);
-			if (img_size != 0) pram_load_pending <= 1'b1;
-			else               pram_ready        <= 1'b1;   // no image: boot on defaults now
-		end
+		if (OSD_STATUS)                      osd_recent <= OSD_RECENT;
+		else if (pram_ms && osd_recent != 0) osd_recent <= osd_recent - 1'b1;
+
 		if (OSD_STATUS && !old_osd && pram_dirty && pram_ena) pram_flush_pending <= 1'b1;
 		if (pram_wr_stb)                 pram_settle <= PRAM_SETTLE;
 		else if (pram_ms && pram_settle > 12'd1) pram_settle <= pram_settle - 1'b1;
@@ -82,19 +89,44 @@ always @(posedge clk) begin
 			else pram_rdy_cnt <= pram_rdy_cnt + 1'b1;
 		end
 		if (pram_force_reset) begin
-			if (pram_rst_hold == 0) pram_force_reset <= 1'b0;
-			else pram_rst_hold <= pram_rst_hold - 1'b1;
+			if (!pram_ready)             pram_rst_hold <= 7'd127;  // a load at reset: hold on
+			else if (pram_rst_hold == 0) pram_force_reset <= 1'b0;
+			else                         pram_rst_hold <= pram_rst_hold - 1'b1;
 		end
 
-		case (pst)
+		// An image picked in the OSD while the machine runs waits for the
+		// next reset.  The CUDA is then held with the machine until the new
+		// PRAM is in.  Nothing is saved to an image before it has been
+		// loaded, so the running machine's PRAM never lands in a new file.
+		if (pram_mount) begin
+			pram_sel <= (img_size != 0);
+			pram_ena <= 1'b0; pram_flush_pending <= 1'b0;
+			pram_load_pending <= (img_size != 0) && !pram_picked;
+			pram_pending      <= (img_size != 0) && pram_picked;
+			if (img_size == 0) pram_ready <= 1'b1;   // no image: boot on defaults now
+		end
+		else if (pram_pending && machine_reset) begin
+			pram_pending <= 1'b0; pram_load_pending <= 1'b1;
+			pram_ready <= 1'b0; pram_rdy_cnt <= 0;
+			pram_force_reset <= 1'b1; pram_rst_hold <= 7'd127;
+		end
+
+		// Main switches the file at the mount: drop a request still open
+		if (pram_mount && pst != P_CLR && pst != P_RST) begin
+			pram_rd <= 1'b0; pram_wr <= 1'b0; pst <= P_IDLE;
+		end
+		else case (pst)
 		P_IDLE:
-			if (pram_load_pending) begin
+			if (pram_ack) ;            // a dropped request's transfer: let it end
+			else if (pram_load_pending) begin
 				pram_load_pending <= 0; pram_rd <= 1'b1;
 				pram_ld_wd <= 0; pram_ld_try <= 0; pst <= P_LD_RD;
 			end
 			else if (pram_clr_pending) begin
 				pram_clr_pending <= 0; pram_clr_addr <= 0;
 				pram_force_reset <= 1'b1; pram_rst_hold <= 7'd127; pst <= P_CLR;
+				// the image selected takes the zeros, one still pending too
+				pram_pending <= 1'b0; pram_ena <= pram_sel;
 			end
 			else if (pram_flush_pending) begin
 				// a guest write from here on makes the image dirty again and
@@ -141,7 +173,7 @@ always @(posedge clk) begin
 		P_CLR: begin
 			pram_rst_hold <= 7'd127;
 			pram_clr_addr <= pram_clr_addr + 1'b1;
-			if (&pram_clr_addr) begin pram_flush_pending <= pram_ena; pst <= P_IDLE; end
+			if (&pram_clr_addr) begin pram_flush_pending <= pram_ena && !pram_mount; pst <= P_IDLE; end
 		end
 
 		P_RST: begin pram_force_reset <= 1'b1; pram_rst_hold <= 7'd127; pst <= P_IDLE; end
