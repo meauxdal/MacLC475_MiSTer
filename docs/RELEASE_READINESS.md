@@ -1,6 +1,6 @@
 # Release readiness
 
-Updated 2026-12-23. Baseline is B04 (843b60a). Performance work is frozen for the first release.
+Updated 2026-12-25. Baseline is B04 (843b60a). Performance work is frozen for the first release.
 
 ## Release candidate changes since B04
 
@@ -9,6 +9,8 @@ Updated 2026-12-23. Baseline is B04 (843b60a). Performance work is frozen for th
 - The OSD follows the other Mac cores: floppy first, Video and Advanced pages, the same labels. The joystick button definitions are gone; nothing used them.
 - **Floppy Write** (off by default, live) replaces Write Protect on the same status bit, with the opposite meaning.
 - New under Advanced: **Clear PRAM and reset** and **Interrupt (NMI)**.
+- A PRAM image picked while the Mac runs waits for the next reset, with **Changes pending** shown.
+- `MacLC475.sdc` gives the fitter extra margin on the scaler's HDMI paths, its horizontal counter included. That counter was the whole of the miss in the build before B10 (-0.068 ns).
 
 B05 (dbb00ac) has only the first two changes. It missed timing on the HDMI clock: setup -0.177 ns, 39,584 ALMs.
 
@@ -20,7 +22,7 @@ B05 (dbb00ac) has only the first two changes. It missed timing on the HDMI clock
 
 ## Before release
 
-- [ ] Build the candidate. All setup and hold slacks positive.
+- [x] Build the candidate. All setup and hold slacks positive. B10 (2fdd616, 2026-12-25, seed 40): worst setup +0.269 ns (HDMI), 75 MHz +0.638, worst hold +0.214, 39,617 ALMs, 420 RAM blocks. The normal report covers the 100 C corner only.
 - [ ] One Norton and one Speedometer run match B04.
 - [ ] Heap check: after a full Speedometer run, `hc` in MacsBug is clean before saving and again before closing. A97 left a corrupt heap here; the cause was never found and the later builds have not been checked.
 - [ ] Soak: extended normal use on the same RBF without a crash, with cold boots, resets and changes of monitor mode and memory size.
