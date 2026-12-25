@@ -84,7 +84,7 @@ Machine side:
 
 ## What's next (in order)
 
-1. **A97 heap crash: not seen on B10, cause unknown.** A97 faulted after three Mono and three Two runs and a save, while returning to the Finder. MacsBug found a corrupt free master pointer list. B10 passed six heap checks around a full run, two saves and the quits after them (2026-12-25). If it comes back, check the heap before the save and before the quit.
+1. **A97 heap crash: not seen on B10, cause unknown.** After three Mono and three Two runs and a save, A97 faulted on the way back to the Finder. MacsBug found a corrupt free master pointer list, and the Machine Records file saved on bedroom was damaged too, so the corruption happened during the save or before it. The quit may only have exposed it. B10 passed six heap checks around a full run, two saves and the quits after them (2026-12-25). If it comes back, check the heap before the save and straight after it, and keep the saved file.
 2. **B01 aligned RMW.** Compare Kit 2 at 36 MB with B00 (clean/dirty ADDQ misses 24.22/23.70 clocks). Check the heap through Speedometer colour tests, save and close. B00 overall was flat vs A99, with Two at 7.845 s. Copyback JSR (A2)/RTS took 8.00 clocks vs A99 8.97 and silicon 10.07.
 3. **Split A92's losses:** gate `ap_pre` (ap68040_dmu.sv ~1474) off while the fetch has a bus request pending, or build with EARLY_ST's fv-3 term off, to see which half moved Search and CBits.
 4. **Dirty writeback.** A95 profile-vsdram +SCAN=640 saw two idle clocks after 504 of 512 dirty store pushes. A95 board Mono and Two spent under 0.002% of clocks in these gaps with zero extra RAM line write data clocks. Revisit only for memory-heavy workloads.
