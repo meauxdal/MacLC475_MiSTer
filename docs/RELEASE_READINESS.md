@@ -29,8 +29,8 @@ B05 (dbb00ac) has only the first two changes. It missed timing on the HDMI clock
 - [x] Heap check: `hc` in MacsBug is clean around a save and a quit in Speedometer. B10, 2026-12-25: six checks, all ok, no crash. They were Speedometer after a full run, then the Finder; Speedometer after a save and before a quit, then the Finder after that quit; Speedometer before a save and quit together, then the Finder after that quit. After shutdown, the Machine Records file on living's disk is intact, with the three B10 saves in it (B10, B10a, B10b). A97 crashed here after a save, on the way back to the Finder, with a corrupt Speedometer heap; when the heap went bad and why were never found. The Machine Records file it left unreadable is no clue: the save wrote it correctly, and the crash only kept the Mac from updating the file's length on disk.
 - [ ] Soak: extended normal use on the same RBF without a crash, with cold boots, resets and changes of monitor mode and memory size.
 - [ ] Floppy: with Floppy Write off, a disk mounts locked. With it on, on a disposable disk, create a folder, eject, remount and find it there.
-- [ ] Clear PRAM and reset: the machine restarts on default settings and they stick after a core reload.
-- [ ] PRAM image picked while the Mac runs: the Mac keeps running, **Changes pending** shows, and **Apply and reset** brings it up on the new PRAM.
+- [x] Clear PRAM and reset: the machine restarts on default settings and they stick after a core reload. Elle confirmed it working on 2026-12-25.
+- [x] PRAM image picked while the Mac runs: the Mac keeps running, **Changes pending** shows, and **Apply and reset** brings it up on the new PRAM. Elle confirmed it working on 2026-12-25.
 - [x] Interrupt (NMI): one press enters MacsBug once, and `g` resumes. Used for all six heap checks on B10.
 - [ ] CD-ROM mounts and reads with stock Main.
 - [ ] The RBF goes in `releases/MacLC475_YYYYMMDD.rbf`, unchanged from the one that was soaked.
