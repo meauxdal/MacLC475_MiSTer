@@ -35,6 +35,9 @@ Updated 2026-12-22 (B04 board results). Work is paused at B04 for the first rele
 | B01 | aligned copyback RMW, compact counters | 0.916 | 7.132 | .913 | .963 |
 | B02 | waiting copyback store released at line install | 0.916 | 7.121 | .913 | .963 |
 | B04 | shorter scanout grant path, smaller counters (no CPU change) | 0.915 | 7.104 | .913 | .963 |
+| B10 | first release candidate (no CPU change), living room MiSTer | 0.916 | 7.101 | .913 | .964 |
+
+B10 at 36 MB: 7.101 / 7.804 / 8.439 / 9.814 / 12.635 s, average ratio 1.027, Benchmark Mix 0.954. Level with B04.
 
 B04 at 36 MB: 7.104 / 7.800 / 8.483 / 9.806 / 12.593 s, average ratio 1.027, Benchmark Mix 0.954. Mono and Two remain 197 and 166 ms over reference. Fit and timing passed.
 
@@ -81,7 +84,7 @@ Machine side:
 
 ## What's next (in order)
 
-1. **Check A96 stability.** A97 faulted on close after three Mono and three Two runs and a save. MacsBug found a corrupt free master pointer list. Repeat on A96 and check the heap before saving and before closing. The cause is unknown.
+1. **Check A96 stability.** A97 faulted on a save and quit after three Mono and three Two runs. MacsBug found a corrupt free master pointer list. Repeat on A96, checking the heap before the save and quit. The cause is unknown.
 2. **B01 aligned RMW.** Compare Kit 2 at 36 MB with B00 (clean/dirty ADDQ misses 24.22/23.70 clocks). Check the heap through Speedometer colour tests, save and close. B00 overall was flat vs A99, with Two at 7.845 s. Copyback JSR (A2)/RTS took 8.00 clocks vs A99 8.97 and silicon 10.07.
 3. **Split A92's losses:** gate `ap_pre` (ap68040_dmu.sv ~1474) off while the fetch has a bus request pending, or build with EARLY_ST's fv-3 term off, to see which half moved Search and CBits.
 4. **Dirty writeback.** A95 profile-vsdram +SCAN=640 saw two idle clocks after 504 of 512 dirty store pushes. A95 board Mono and Two spent under 0.002% of clocks in these gaps with zero extra RAM line write data clocks. Revisit only for memory-heavy workloads.
