@@ -35,11 +35,12 @@ if {$::quartus(nameofexecutable) eq "quartus_fit"} {
     set hdmi_out_clk [get_clocks -nowarn {pll_hdmi|pll_hdmi_inst|altera_pll_i|cyclonev_pll|counter[0].output_counter|divclk}]
     if {[get_collection_size $hdmi_out_clk] == 1} {
         set hdmi_target [expr {[get_clock_info -period $hdmi_out_clk] - 0.300}]
-        # line end enables the vertical counters, frame end wraps them,
-        # horizontal accumulator feeds the interpolation direction
+        # line end wraps the horizontal counter and enables the vertical
+        # ones, frame end wraps those, horizontal accumulator feeds the
+        # interpolation direction
         foreach {hdmi_src hdmi_dst} {
             {ascal:ascal|o_hcpt[*]}
-            {ascal:ascal|o_vcpt_pre3[*] ascal:ascal|o_vcpt_pre2[*] ascal:ascal|o_vcpt_pre[*] ascal:ascal|o_vcpt[*]}
+            {ascal:ascal|o_hcpt[*] ascal:ascal|o_vcpt_pre3[*] ascal:ascal|o_vcpt_pre2[*] ascal:ascal|o_vcpt_pre[*] ascal:ascal|o_vcpt[*]}
             {ascal:ascal|o_vcpt_pre3[*]}
             {ascal:ascal|o_vcpt_pre3[*] ascal:ascal|o_sync ascal:ascal|o_bibu}
             {ascal:ascal|o_hacc[*]}

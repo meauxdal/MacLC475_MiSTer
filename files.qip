@@ -1,4 +1,9 @@
 set_global_assignment -name SDC_FILE MacLC475.sdc
+# configs/video_startup_guard.qip reads these three without naming them to
+# Quartus. Listed so project archives, and the copies DSE builds, have them.
+set_global_assignment -name MISC_FILE scripts/video_startup_guard.tcl
+set_global_assignment -name MISC_FILE sys/sys.qip
+set_global_assignment -name MISC_FILE sys/sysmem.sv
 set_global_assignment -name SYSTEMVERILOG_FILE MacLC475.sv
 set_global_assignment -name QIP_FILE rtl/pll.qip
 set_global_assignment -name VERILOG_FILE rtl/pll_video.v
