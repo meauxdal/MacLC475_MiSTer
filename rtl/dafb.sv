@@ -413,9 +413,10 @@ wire [5:0] pix_per_word = (mode_v == 3'd0) ? 6'd32 :
 
 // Fetch pipeline: a trigger at cycle T presents vid_addr during T+1, the
 // platform registers the VRAM read at the T+1 edge, and fetch_word
-// captures it at the T+2 edge — so a refill triggered at shcnt==0 is
-// ready 4 pixels later (every depth refills no more often than that),
-// and the line prime at hcnt==H_TOT-3 is ready for pixel 0.
+// captures it at the T+2 edge.  16 bpp refills every 2 pixels, so the word
+// is also taken straight from vid_rdata during T+2, in the clock it lands;
+// the other depths refill every 4 pixels or more and find it in fetch_word,
+// as does pixel 0 after the line prime at hcnt==H_TOT-3.
 reg [31:0] shreg;
 reg  [5:0] shcnt;
 reg [21:0] fetch_addr;            // byte address in VRAM space
@@ -425,7 +426,8 @@ reg  [1:0] fpipe;
 assign vid_addr = fetch_addr[21:2];
 
 // current word: the freshly fetched one on a refill boundary
-wire [31:0] cur = (shcnt == 0) ? fetch_word : shreg;
+wire [31:0] fetched = fpipe[1] ? vid_rdata : fetch_word;
+wire [31:0] cur = (shcnt == 0) ? fetched : shreg;
 assign clut_idx = (mode_v == 3'd3) ? cur[31:24] :
                   (mode_v == 3'd0) ? {7'd0, cur[31]} :
                   (mode_v == 3'd1) ? {6'd0, cur[31:30]} :
@@ -441,6 +443,13 @@ wire [7:0] dir16_b = {cur[20:16], cur[20:18]};
 wire [7:0] true_r  = cur[23:16];
 wire [7:0] true_g  = cur[15:8];
 wire [7:0] true_b  = cur[7:0];
+
+// Direct color skips the CLUT, so it needs a register of its own to stay
+// level with the CLUT's read, act_q and the blanks.
+reg [23:0] direct_rgb;
+always @(posedge clk_vid)
+	direct_rgb <= (mode_v == 3'd5) ? {dir16_r, dir16_g, dir16_b} :
+	                                 {true_r, true_g, true_b};
 
 reg       act_q;                  // active-video, aligned with the CLUT read
 reg [63:0] diagnostic_latch = 0, diagnostic_meta, diagnostic_v;
@@ -520,16 +529,13 @@ always @(posedge clk_vid) begin
 end
 reg       hb_r, vb_r;
 assign vga_r = !act_q ? 8'd0 : diagnostic_v_en ? diagnostic_rgb[23:16] :
-               (mode_v == 3'd4) ? true_r :
-               (mode_v == 3'd5) ? dir16_r : clut_r;
+               (mode_v == 3'd4 || mode_v == 3'd5) ? direct_rgb[23:16] : clut_r;
 
 assign vga_g = !act_q ? 8'd0 : diagnostic_v_en ? diagnostic_rgb[15:8] :
-               (mode_v == 3'd4) ? true_g :
-               (mode_v == 3'd5) ? dir16_g : clut_g;
+               (mode_v == 3'd4 || mode_v == 3'd5) ? direct_rgb[15:8] : clut_g;
 
 assign vga_b = !act_q ? 8'd0 : diagnostic_v_en ? diagnostic_rgb[7:0] :
-               (mode_v == 3'd4) ? true_b :
-               (mode_v == 3'd5) ? dir16_b : clut_b;
+               (mode_v == 3'd4 || mode_v == 3'd5) ? direct_rgb[7:0] : clut_b;
 
 assign vga_hb = hb_r;
 assign vga_vb = vb_r;
