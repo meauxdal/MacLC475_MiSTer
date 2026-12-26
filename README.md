@@ -9,6 +9,7 @@ A MiSTer FPGA implementation of the Macintosh LC 475.
 - Mount a SCSI hard disk image, a CD-ROM image or a 3.5" floppy image from the OSD.
 - Memory, model and monitor changes take effect with **Apply and reset**.
 - The CD-ROM drive needs a version of Main_MiSTer with LC 475 CD-ROM support. Without it, the Mac sees no CD-ROM drive.
+- For BIN/CUE discs, select the `.cue` file and keep the referenced `.bin` file alongside it.
 - Floppies are write-protected until **Floppy Write** is turned on.
 - To keep settings such as the startup disk, mount a PRAM image (`.nvr`, 512 bytes) under **Advanced**. An image picked while the Mac runs is loaded by **Apply and reset**; the menu shows **Changes pending** until then. **Clear PRAM and reset** is there too.
 - **Interrupt (NMI)** under **Advanced** is the programmer's switch, for MacsBug.

@@ -65,7 +65,7 @@ localparam CONF_STR = {
 `endif
 	"SC0,HDAIMGVHD,HDD (SCSI ID 0);",  // SC remembers mounts across restarts
 	"SC1,HDAIMGVHD,HDD (SCSI ID 1);",
-	"SC4,ISOTO*CUEBINCHD,CD-ROM (SCSI ID 3);",
+	"SC4,ISOTO*CHDCUEBIN,CD-ROM (SCSI ID 3);",
 	"-;",
 	"O[19],Model,LC 475,Quadra 605;",
 	"O[52:49],Memory,4 MB,5 MB,6 MB,8 MB,12 MB,20 MB,36 MB,68 MB,100 MB;",
