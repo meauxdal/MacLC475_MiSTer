@@ -160,6 +160,10 @@ reg  [3:0] cdb_need;               // 0 until the opcode byte arrives
 reg  [1:0] skip_cnt;               // leading message bytes to discard:
                                    // 0 for $41/$C1, 1 for $42/$C2 (IDENTIFY),
                                    // 3 for $46 (IDENTIFY + 2 tag bytes)
+reg        id_pend;                // next skipped byte is the IDENTIFY
+reg  [2:0] cur_lun;                // LUN from the IDENTIFY message (0 when
+                                   // none: CDB byte 1 bits are not trusted,
+                                   // vendor CD opcodes reuse them)
 reg        xfer_msg_out;           // TI in MESSAGE OUT: drain the FIFO as a message
 reg  [7:0] msg_first;              // first byte of the outgoing message
 reg        msg_first_seen;         // msg_first is latched
@@ -420,7 +424,13 @@ endtask
 
 // one CDB byte arrived (from the FIFO drain or straight off the PDMA port)
 task cdb_byte(input [7:0] b);
-	if (skip_cnt != 0) skip_cnt <= skip_cnt - 1'b1;   // IDENTIFY / queue tag
+	if (skip_cnt != 0) begin                          // IDENTIFY / queue tag
+		skip_cnt <= skip_cnt - 1'b1;
+		if (id_pend) begin
+			id_pend <= 0;
+			if (b[7]) cur_lun <= b[2:0];
+		end
+	end
 	else begin
 		cdb[cdb_pos] <= b;
 		if (cdb_pos == 0) cdb_need <= group_len(b);
@@ -495,7 +505,8 @@ wire arm_msg_out = !fifo_ext && no_dma_arm && !arm_cdb_ff && !arm_drain &&
 //   write of the sector buffer at $7D000000 + (op << 16): the list where
 //   the drain left it, the CDB at bytes 496..507 (SY_CDB copies it there).
 localparam [3:0] SY_SENSE = 4'd0, SY_INQ = 4'd1, SY_MODE = 4'd2, SY_CAP = 4'd3,
-                 SY_HDR = 4'd7, SY_HDMODE = 4'd8, SY_CDB = 4'd9;
+                 SY_HDR = 4'd7, SY_HDMODE = 4'd8, SY_CDB = 4'd9,
+                 SY_NOLUN = 4'd10;
 localparam [31:0] WIN_RESP = 32'h7E00_0000, WIN_CMD = 32'h7D00_0000;
 reg  [3:0] synth_kind;
 reg  [9:0] synth_idx;
@@ -570,6 +581,10 @@ function [7:0] synth_byte(input [3:0] kind, input [9:0] idx);
 	          6'd14: synth_byte = "5"; 6'd15: synth_byte = " ";
 	          default: synth_byte = 8'h20;
 	          endcase
+	// INQUIRY of an absent LUN: peripheral qualifier 3, type $1F ("no
+	// logical unit here"), so a LUN-scanning host attaches nothing
+	SY_NOLUN: synth_byte = (idx == 0) ? 8'h7F : (idx == 2) ? 8'h02 :
+	                       (idx == 3) ? 8'h02 : (idx == 4) ? 8'd31 : 8'h00;
 	SY_MODE:  synth_byte = (idx == 0) ? 8'h03 : 8'h00;
 	// disk MODE SENSE page $30, the Apple firmware ID page: Apple HD SC
 	// Setup / Drive Setup and the Mac OS installer's driver update accept a
@@ -687,7 +702,7 @@ always @(posedge clk) begin
 		tgt_blocks[0] <= 0; tgt_blocks[1] <= 0; tgt_blocks[2] <= 0;
 		tgt_skey[0] <= 0; tgt_skey[1] <= 0; tgt_skey[2] <= 0;
 		tgt_asc[0] <= 0; tgt_asc[1] <= 0; tgt_asc[2] <= 0;
-		cur_tgt <= 0; cd_prevent <= 0; cd_blk512 <= 0; dout_len <= 0;
+		cur_tgt <= 0; cur_lun <= 0; id_pend <= 0; cd_prevent <= 0; cd_blk512 <= 0; dout_len <= 0;
 		cd_present <= 0; cd_ejected <= 0;
 		msel_pend <= 0; msel_st <= 0; msel_bd <= 0; iccs_pend <= 0; msel_fin <= 0; io_discard <= 0;
 		ca_fwd_stb <= 0; ca_read_stb <= 0; ca_eject_stb <= 0; ca_bus_rst <= 0; ca_mount_d <= 0; fwd_poke <= 0;
@@ -1366,6 +1381,8 @@ task exec_command(input [7:0] c);
 				// $46 SELATN3: IDENTIFY + 2 tag bytes + CDB.
 				skip_cnt <= (op == 7'h46) ? 2'd3 :
 				            (op == 7'h42) ? 2'd1 : 2'd0;
+				id_pend    <= (op != 7'h41);
+				cur_lun    <= 3'd0;
 				seq_step <= 3'd4;                  // all bytes went out
 			end
 			else begin
@@ -1407,6 +1424,8 @@ task exec_command(input [7:0] c);
 				abort_nexus;
 				cur_tgt <= sel_tgt;
 				if (fifo_cnt != 0) fifo_shift;     // the IDENTIFY goes out
+				cur_lun    <= (fifo_cnt != 0 && fifo[0][7]) ? fifo[0][2:0] : 3'd0;
+				id_pend    <= 0;
 				phase          <= PH_MOUT;
 				seq_step       <= 3'd1;
 				cdb_active     <= 0;
@@ -1551,7 +1570,14 @@ task exec_cdb;
 		end
 
 		msel_pend <= 0;
-		if (is_cd && !mounted && cd_needs_media(cdb[0]))
+		// Each target is a single LUN 0.  A real target refuses the others
+		// (NetBSD scans LUNs 0-7 and otherwise attaches 8 phantom copies,
+		// which shifts its sdN numbering away from the fstab's).
+		if (cur_lun != 0 && cdb[0] == 8'h12)
+			synth(SY_NOLUN, clamp(10'd36, alloc));
+		else if (cur_lun != 0 && cdb[0] != 8'h03)
+			check(4'h5, 8'h25);                         // LUN not supported
+		else if (is_cd && !mounted && cd_needs_media(cdb[0]))
 			// AppleCD no-disc answer (MAME return_no_cd): NOT READY with the
 			// vendor ASC $B0.  $3A here makes Mac OS nag to format the disc.
 			check(4'h2, 8'hB0);

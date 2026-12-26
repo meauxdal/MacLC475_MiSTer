@@ -1,4 +1,9 @@
 set_global_assignment -name SDC_FILE MacLC475.sdc
+# configs/video_startup_guard.qip reads these three without naming them to
+# Quartus. Listed so project archives, and the copies DSE builds, have them.
+set_global_assignment -name MISC_FILE scripts/video_startup_guard.tcl
+set_global_assignment -name MISC_FILE sys/sys.qip
+set_global_assignment -name MISC_FILE sys/sysmem.sv
 set_global_assignment -name SYSTEMVERILOG_FILE MacLC475.sv
 set_global_assignment -name QIP_FILE rtl/pll.qip
 set_global_assignment -name VERILOG_FILE rtl/pll_video.v
@@ -10,6 +15,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/wombat_store_buffer.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/wombat_bus32.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/lc475.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/startup_probe.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/video_probe.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/video_control.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rate_enable.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/memcjr.sv
@@ -17,13 +23,16 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/iosb.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/via6522.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/dafb.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/vram_ddr3.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/vram_scan.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/vram_rcache.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rom_cache_128k.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/easc.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/ncr53c96.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/cd_audio.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sonic_mbx.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/scsi_cache.sv
-set_global_assignment -name VERILOG_FILE rtl/scc.v
+set_global_assignment -name VERILOG_FILE rtl/se30_scc.v
+set_global_assignment -name VERILOG_FILE rtl/se30_scc_chan.v
 set_global_assignment -name VERILOG_FILE rtl/uart/txuart.v
 set_global_assignment -name VERILOG_FILE rtl/uart/rxuart.v
 set_global_assignment -name VERILOG_FILE rtl/dpram.v
@@ -33,5 +42,6 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/cuda/m68hc05_core.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/cuda/m68hc05_alu.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/cuda/cuda_mcu.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/cuda/cuda_board.sv
+set_global_assignment -name VERILOG_FILE rtl/se30_adb_dev.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/adb_device.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/cuda/cuda_pram_host.sv

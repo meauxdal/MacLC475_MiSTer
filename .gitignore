@@ -16,11 +16,10 @@ jtag.cdf
 *.pin
 *.sof
 *.rbf
+!/releases/*.rbf
 *.log
 *.qdf
 *.wlf
 __pycache__/
 refs/
-AGENTS.md
-CLAUDE.md
-HANDOFF.md
+/.vscode

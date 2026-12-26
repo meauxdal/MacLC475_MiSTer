@@ -93,6 +93,16 @@ reg storage_initialized = 0;
 reg time_initialized = 0;
 reg [1:0] seed_addr;
 reg [31:0] seed_seconds;
+// hps_io fills TIMESTAMP[31:0] one 16-bit word at a time, low word first, and
+// toggles TIMESTAMP[32] only once the whole command has been received.  A
+// seed taken while [31:0] first turns nonzero would catch a half-written
+// value (the high word still 0, so a date in 1970), so wait for the toggle.
+reg timestamp_msb_d = 0;
+reg timestamp_complete = 0;
+always @(posedge clk) begin
+    timestamp_msb_d <= timestamp[32];
+    if (timestamp[32] != timestamp_msb_d) timestamp_complete <= 1;
+end
 wire startup_release = cpu_tick && !cpu_read && cpu_addr == 13'h0002 &&
     cpu_wdata[3] && !pc_latch[3];
 wire live_pram = HOST_STORAGE && storage_initialized &&
@@ -111,7 +121,7 @@ always @(posedge clk) begin
         if (HOST_STORAGE && !storage_initialized && startup_release)
             storage_initialized <= 1;
         if (HOST_STORAGE && storage_initialized && !time_initialized &&
-            !restore_active && timestamp[31:0] != 0) begin
+            !restore_active && timestamp_complete && timestamp[31:0] != 0) begin
             seed_seconds <= timestamp[31:0] + 32'd2082844800;
             seed_addr <= 0;
             restore_active <= 1;
@@ -142,7 +152,15 @@ assign pc_out = (pc_latch & pc_ddr) | (pc_in & ~pc_ddr);
 always @* begin
     cpu_rdata = 0;
     if (live_pram) cpu_rdata = cpu_addr[0] ? pram_hi[cpu_addr[7:1]] : pram_lo[cpu_addr[7:1]];
-    else if (ram_sel) cpu_rdata = ram[ram_addr];
+    // 341S0788 keeps "the clock has been set" in bit 4 of $A1: only its
+    // set-time command sets it ($186D), a cold start clears it, and the
+    // command at $1A0C reports it to the Mac, whose system software asks at
+    // startup and shows "the clock is wrong" when it is clear.  The time
+    // seeded from the HPS goes straight into $AB-$AE, past that command, so
+    // the flag reads set from then on (the firmware's own writes of $A1 keep
+    // the bit: masks $90, $10, $9A).
+    else if (ram_sel) cpu_rdata = ram[ram_addr] |
+        ((time_initialized && cpu_addr == 13'h00A1) ? 8'h10 : 8'h00);
     else if (cpu_addr >= 13'h0F00) cpu_rdata = rom_data;
     else begin
         case (cpu_addr)

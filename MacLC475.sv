@@ -4,7 +4,7 @@
 //  Platform memory contract (see rtl/lc475.sv):
 //  one ack-based beat port with mem_memsel (0 RAM, 1 ROM, 2 VRAM) plus a
 //  registered 1-cycle video scanout port.  Here:
-//   - RAM (4-36 MB) lives in SDRAM; ROM (1 MB) lives in DDR3.
+//   - RAM (4-36 MB) lives in SDRAM; ROM (1, 4 or 8 MB) lives in DDR3.
 //     ROM writes are acknowledged and discarded.
 //   - VRAM is 1 MB in DDR3 (rtl/vram_ddr3.sv, from the lean Q800 DDR3
 //     branch): CPU beats through its read cache and write queue, the DAFB
@@ -36,7 +36,6 @@ assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 // User-port MIDI and optional MT32-pi are wired below with the SCC UART.
 
 assign VGA_SL = 0;
-assign VGA_F1 = 0;
 assign VGA_SCALER  = 0;
 assign VGA_DISABLE = 0;
 assign HDMI_FREEZE = 0;
@@ -57,72 +56,77 @@ wire [1:0] ar;
 
 `include "build_id.v"
 localparam CONF_STR = {
-	// UART modes for PPP, MidiLink and the SCC's MIDI clock path.
 	"MacLC475;UART57600:115200,MIDI;",
-	"-;",
-	// SC remembers mounts; S leaves the floppy unmounted at the next start.
-	// CUE/BIN/CHD require Main's Mac CD layer.
-	"SC0,HDAVHD,Pri. disk (ID 0);",
-	"SC1,HDAVHD,Disk (ID 1);",
-	"SC4,ISOTO*CUEBINCHD,CD-ROM (ID 3);",
 `ifdef SWIM2
-	"S6,DSKIMGIMA,Floppy disk;",
-	"O[18],Floppy lock,Off,On;",
-`endif
-	"F0,ROM,Load ROM;",
+	"S6,DSKIM*DC*,Floppy;",            // S unmounts at next restart
+	// Live, and off by default to keep images safe
+	"O[18],Floppy Write,Off,On;",
 	"-;",
-	"O[52:49],Memory,4MB,5MB,6MB,8MB,12MB,20MB,36MB,68MB,100MB;",
-`ifndef ETHERNET_OFF
-	"O[8:7],Network interface,eth0,eth1,wlan0,tap0;",
 `endif
+	"SC0,HDAIMGVHD,HDD (SCSI ID 0);",  // SC remembers mounts across restarts
+	"SC1,HDAIMGVHD,HDD (SCSI ID 1);",
+	"SC4,ISOTO*CHDCUEBIN,CD-ROM (SCSI ID 3);",
 	"-;",
-`ifndef ETHERNET_OFF
-	"P1,Machine;",
-`endif
-	"P2,Video;",
+	"O[19],Model,LC 475,Quadra 605;",
+	"O[52:49],Memory,4 MB,5 MB,6 MB,8 MB,12 MB,20 MB,36 MB,68 MB,100 MB;",
+	"-;",
+
 `ifndef MT32PI_OFF
-	"P4,Audio;",
+	"P1,Audio & Video;",
+`else
+	"P1,Video;",
 `endif
-	"P5,Advanced;",
-`ifdef MACLC475_DEBUG
-	"P9,Debug;",
-`endif
-	"-;",
-	"h1-,Changes pending;",
-	"R[0],Apply and reset;",
-
-`ifndef ETHERNET_OFF
-	"P1O[6],Ethernet,Off,On;",
-`endif
-
+	"P1-;",
 `ifndef VIDEO_512_OFF
-	"P2O[5],Monitor,13-inch 640x480,12-inch 512x384;",
+`ifdef VRAM_BRAM
+	"P1O[5],Monitor,640x480p,512x384p;",
+`else
+	"P1O[5:4],Monitor,640x480p,640x480i,512x384p;", //  ("512x384i" via AV Control Panel?)
 `endif
-	"P2O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
-	"P2O[13:12],Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
+`endif
+	"P1O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+	"P1O[13:12],Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
 
 `ifndef MT32PI_OFF
-	"P4O[35],Use MT32-pi,Yes,No;",
-	"P4O[36],Synth,Munt,FluidSynth;",
-	"P4O[38:37],Munt ROM,MT-32 v1,MT-32 v2,CM-32L;",
-	"P4O[41:39],SoundFont,0,1,2,3,4,5,6,7;",
-	"P4O[43:42],Show Info,No,Yes,LCD-On,LCD-Auto;",
+	"P1-;",
+	"P1-,MT32-pi;",
+	"P1O[35],Use MT32-pi,Yes,No;",
+	"H1P1O[36],Synthesizer,Munt,FluidSynth;",
+	"H2P1O[38:37],Munt ROM,MT-32 v1,MT-32 v2,CM-32L;",
+	"H3P1O[41:39],SoundFont,0,1,2,3,4,5,6,7;",
+	"H1P1O[43:42],Show info,No,Yes,LCD-On,LCD-Auto;",
 `endif
 
-	"P5SC2,NVR,PRAM image;",
-	"P5-;",
-	"P5O[17],Swap Alt/Win keys,No,Yes;",
-`ifdef SWIM2
-	"D0P5T[16],Retry floppy I/O;",
+	"P2,Advanced;",
+	"P2-;",
+	"P2F0,ROM,Load ROM;",
+	"P2-;",
+	"P2SC2,NVR,PRAM image;",
+	"P2R[20],Clear PRAM and reset;",
+	"P2R[21],Interrupt (NMI);",
+`ifndef ETHERNET_OFF
+	"P2-;",
+	"P2O[6],Ethernet,Off,On;",
+	"P2O[8:7],Network interface,eth0,eth1,wlan0,tap0;",
 `endif
+	"P2-;",
+	"P2O[17],Swap Alt/Win keys,No,Yes;",
+
 `ifdef MACLC475_DEBUG
-	"P9O[14],Video diagnostics,Off,On;",
-	"P9O[15],ADB diagnostics,Off,On;",
-	"P9-;",
-	"P9O[46:44],Perf counters,Off,Page 0,Page 1,Page 2,Page 3,Page 4,Page 5,Page 6;",
-	"P9O[47],Perf counting,Run,Freeze;",
-	"P9T[48],Clear perf counters;",
+	"P3,Debug;",
+`ifdef MACLC475_OVERLAY
+	"P3O[14],Video diagnostics,Off,On;",
+	"P3O[15],ADB diagnostics,Off,On;",
+	"P3-;",
+	"P3O[46:44],Perf counters,Off,Page 0,Page 1,Page 2,Page 3,Page 4,Page 5,Page 6;",
 `endif
+	"P3O[47],Perf counting,Run,Freeze;",
+	"P3T[48],Clear perf counters;",
+`endif
+	"-;",
+
+	"h0-,Changes pending;",
+	"R[0],Apply and reset;",
 
 `ifndef MT32PI_OFF
 	// "Show Info = Yes" popup strings, indexed 1-based by mt32_info_disp
@@ -152,30 +156,36 @@ localparam CONF_STR = {
 	"Video: active - CPU halted,",
 	"Video: core RGB is black;",
 	"v,0;",
-	"J,Trigger,Thumb,Button 3,Button 4,Button 5,Base 1,Base 2,Base 3;",
-	"jn,A,B,X,Y,L,R,Select,Start;",
-	"jp,B,A,Y,X,L,R,Select,Start;",
 	"V,v",`BUILD_DATE
 };
 
 wire  [1:0] buttons;
 wire [127:0] status;
 wire settings_pending;
+// MACLC475_DEBUG: the perf counters and their DDR3 snapshot (perflog).
+// MACLC475_OVERLAY (with DEBUG): the DAFB hex overlay's video and ADB
+// diagnostics and the counters' overlay pages.  The counters are read
+// through the snapshot; the overlay and the captures behind it (the
+// pages' multiplexer, last_io_read/write, the overlay's text) are left
+// out of the working build for room.
 `ifdef MACLC475_DEBUG
+wire perf_freeze = status[47];
+wire perf_clear = status[48];
+`else
+wire perf_freeze = 1'b1;
+wire perf_clear = 1'b0;
+`endif
+`ifdef MACLC475_OVERLAY
 wire video_diagnostic = status[14] | status[15];
 wire adb_diagnostic = status[15];
 // Perf counters (rtl/perf_counters.sv): a page replaces the overlay rows.
 wire perf_show = status[46:44] != 3'd0;
 wire [2:0] perf_page = status[46:44] - 3'd1;
-wire perf_freeze = status[47];
-wire perf_clear = status[48];
 `else
 wire video_diagnostic = 1'b0;
 wire adb_diagnostic = 1'b0;
 wire perf_show = 1'b0;
 wire [2:0] perf_page = 3'd0;
-wire perf_freeze = 1'b1;
-wire perf_clear = 1'b0;
 `endif
 wire video_diagnostic_v;
 wire [1:0] scale_v, mt32_info_v;
@@ -199,9 +209,6 @@ wire [10:0] ps2_key_m = {ps2_key[10:9], !status[17] ? key_sc :
                          key_sc == 9'h011 ? 9'h11F : key_sc == 9'h111 ? 9'h127 :
                          key_sc == 9'h11F ? 9'h011 : key_sc == 9'h127 ? 9'h111 : key_sc};
 wire [24:0] ps2_mouse;
-wire [31:0] joystick_0;                    // [3:0] R L D U, [11:4] the J buttons
-wire [15:0] joystick_l_analog_0;           // {Y, X}, signed, up and left negative
-wire [15:0] joystick_r_analog_0;           // Y [15:8] is the Firebird throttle
 
 wire        ioctl_download;
 wire [15:0] ioctl_index;
@@ -214,12 +221,10 @@ reg         ioctl_wait;
 // family layout (support/mac/mac.cpp) so its Toolbox / CD handlers apply:
 //   0 SCSI disk 0   1 SCSI disk 1   2 PRAM image (.nvr, as in MacLC)
 //   3 BlueSCSI Toolbox control   4 CD-ROM image   5 CD changer control
+wire [15:0] sdram_sz;
 `ifdef SWIM2
 localparam VDNUM      = 7;
 localparam VD_FLOPPY = 6;
-wire [35:0] floppy_ext_bus;
-wire [15:0] sdram_sz;
-wire floppy_fault;
 wire floppy_sel, floppy_write;
 wire [2:0] floppy_addr;
 wire [7:0] floppy_wdata, floppy_rdata;
@@ -275,14 +280,12 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(VDNUM), .BLKSZ(2)) hps_io
 (
 	.clk_sys(clk_sys),
 	.HPS_BUS(HPS_BUS),
-`ifdef SWIM2
-	.EXT_BUS(floppy_ext_bus),
-	.sdram_sz(sdram_sz),
-	.status_menumask({14'd0, settings_pending, !floppy_fault}),
-`else
 	.EXT_BUS(),
-	.status_menumask({14'd0, settings_pending, 1'b0}),
-`endif
+	.sdram_sz(sdram_sz),
+	// 0 pending changes; 1 MT32-pi off; 2 Munt ROM hidden (off or
+	// FluidSynth); 3 SoundFont hidden (off or Munt)
+	.status_menumask({12'd0, status[35] | ~status[36], status[35] | status[36],
+	                  status[35], settings_pending}),
 	.gamma_bus(),
 
 	.buttons(buttons),
@@ -304,9 +307,6 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(VDNUM), .BLKSZ(2)) hps_io
 
 	.ps2_key(ps2_key),
 	.ps2_mouse(ps2_mouse),
-	.joystick_0(joystick_0),
-	.joystick_l_analog_0(joystick_l_analog_0),
-	.joystick_r_analog_0(joystick_r_analog_0),
 
 	.TIMESTAMP(TIMESTAMP),
 
@@ -376,7 +376,7 @@ pll_video pllv
 // ALMs), the area lever for CPU builds that keep the CD-ROM target.
 assign reconfig_to_pll = 64'd0;
 wire   pix_quiet = 1'b0;
-wire   mon_12in  = 1'b0;
+wire [2:0] monitor = 3'd0;
 `else
 wire        pixcfg_waitrequest;
 reg         pixcfg_write = 0;
@@ -404,9 +404,16 @@ pll_cfg_hdmi pll_video_cfg
 // 15.664 MHz.
 // The monitor is latched under reset like the RAM size (ram_cfg below):
 // the ROM reads the DAFB sense lines once at boot.
-reg mon_12in = 1'b0;
-always @(posedge clk_sys) if (reset) mon_12in <= status[5];
-wire [31:0] pix_c0 = mon_12in ? 32'h00021716 : 32'h00000E0E;
+reg [2:0] monitor = 3'd0;
+`ifdef VRAM_BRAM
+wire [2:0] monitor_osd = status[5] ? 3'd1 : 3'd0;
+`else
+wire [2:0] monitor_osd = status[5] ? 3'd1 : status[4] ? 3'd4 : 3'd0;
+`endif
+always @(posedge clk_sys) if (reset) monitor <= monitor_osd;
+// NTSC: /57 = 12.3667 MHz, 786 samples per line at 59.94 fields/s.
+wire [31:0] pix_c0 = (monitor == 3'd4) ? 32'h00021D1C :
+                     (monitor == 3'd1) ? 32'h00021716 : 32'h00000E0E;
 
 // The retarget never drops PLL lock (the VCO is untouched), so the scanout
 // would step to the new rate mid-frame and Main's vsync_adjust would
@@ -471,9 +478,18 @@ pll pll
 wire rom_index = (ioctl_index[5:0] == 0);
 reg  rom_loaded = 0;
 reg  dl_d = 0;
+// The ROM image's size as a mirror mask over byte address bits 22:4: the OR
+// of every upload address is the size rounded up to a power of two, less
+// one.  A 1 MB ROM mirrors across the $4xxxxxxx window as before; a 4 or
+// 8 MB UniversalROM image (the base ROM with a ROM disk at +1 MB) is seen
+// whole.  Bytes past 8 MB are dropped.
+reg [22:4] rom_mask = 19'h0FFFF;
 always @(posedge clk_sys) begin
 	dl_d <= ioctl_download;
 	if (dl_d && !ioctl_download && rom_index) rom_loaded <= 1;
+	if (ioctl_download && rom_index)
+		rom_mask <= (dl_d ? rom_mask : 19'd0) |
+		            ((ioctl_wr && ioctl_addr[26:23] == 4'd0) ? ioctl_addr[22:4] : 19'd0);
 end
 
 // ... and, at core start, until the PRAM image has been loaded (below)
@@ -487,31 +503,37 @@ wire reset = host_reset | ~pram_ready | ~cuda_storage_ready | ~cuda_reset_n;
 // scheme, without the Egret's staging copy: CUDA PRAM is the only
 // copy and the host port writes and reads it in place).
 //   load  : when the image mounts (img_mounted[2], size != 0) -- one
-//           sd_rd of LBA 0, the 128 words landing straight in the CUDA PRAM
+//           sd_rd of LBA 0, the 128 words landing straight in the CUDA PRAM.
+//           An image picked in the OSD while the machine runs waits for the
+//           next reset, with "Changes pending" shown until then
 //   flush : when the OSD opens, or ~2 s after the guest's last PRAM
 //           write, if the guest has written PRAM since the last save
 //           (the settle timer restarts on every write, so the ROM's and
 //           System's bursts coalesce into one sector save)
+//   clear : the OSD's "Clear PRAM and reset" zeroes the CUDA PRAM with the
+//           machine held in reset, then saves it
 // The machine is held in reset until the FIRST load has landed, the slot
 // reports no image, or a ~3 s backstop expires, so a missing or slow
-// image never hangs the boot.  A load that lands after that (a slow HPS,
-// or a manual re-mount from the OSD) writes the CUDA PRAM under the running
-// ROM and then pulses a machine reset, so the machine comes up on the
-// loaded PRAM.  The request handshake is the SCSI one: drop rd/wr when
+// image never hangs the boot.  A load that lands after that (a slow HPS)
+// writes the CUDA PRAM under the running ROM and then pulses a machine
+// reset, so the machine comes up on the loaded PRAM.
+// The request handshake is the SCSI one: drop rd/wr when
 // sd_ack rises, the sector is done when it falls.  The read is watchdogged
 // (the HPS is busiest at core start, with the ROM download and every slot
 // mounting) and re-issued up to three times before the boot goes ahead
 // on defaults.
 //////////////////////////////////////////////////////////////////
-wire pram_rd, pram_wr, pram_h_we, pram_wr_stb, pram_ready, pram_force_reset;
+wire pram_rd, pram_wr, pram_h_we, pram_h_zero, pram_wr_stb, pram_ready, pram_force_reset;
+wire pram_pending;
 wire [6:0] pram_h_addr;
 wire [15:0] pram_h_rdata;
 cuda_pram_host #(.SYS_CLK_HZ(SYS_CLK_HZ)) pram_host (
 	.clk(clk_sys), .power_reset_n(pll_locked),
 	.img_mounted(img_mounted[VD_PRAM]), .img_size(img_size), .OSD_STATUS(OSD_STATUS),
+	.clear(status[20]), .machine_reset(reset), .pram_pending(pram_pending),
 	.pram_ack(sd_ack[VD_PRAM]), .sd_buff_addr(sd_buff_addr), .sd_buff_wr(sd_buff_wr),
 	.pram_wr_stb(pram_wr_stb), .pram_rd(pram_rd), .pram_wr(pram_wr),
-	.pram_h_we(pram_h_we), .pram_h_addr(pram_h_addr),
+	.pram_h_we(pram_h_we), .pram_h_zero(pram_h_zero), .pram_h_addr(pram_h_addr),
 	.pram_ready(pram_ready), .pram_force_reset(pram_force_reset)
 );
 
@@ -600,9 +622,10 @@ wire  [9:0] vid_col_word;                  // DDR3 VRAM scanline handshake
 wire        vid_line_req;
 wire [20:0] vid_line_addr;
 wire        vid_line_swap;
+wire [11:0] vid_line_bytes;                // the line's visible bytes (VRAM_SDRAM scanout)
 wire        vram_wq_room;
 wire [11:0] vram_perf_ev;                  // rtl/perf_counters.sv pages 5-6
-wire  [5:0] perf_rd_idx;                   // DDR3 perf snapshot (perf_ddr_*)
+wire  [8:0] perf_rd_idx;                   // DDR3 perf snapshot (perf_ddr_*)
 wire [31:0] perf_rd_data;
 wire [31:2] vram_fast_addr;                // vram_ddr3's fast read-hit port
 wire        vram_fast_take;
@@ -627,8 +650,14 @@ wire [3:0] ram_cfg_osd = (status[52:49] > 4'd8 ||
 reg [3:0] ram_cfg = 4'd0;
 always @(posedge clk_sys) if (reset) ram_cfg <= ram_cfg_osd;
 
+// Model (OSD [19]) is the board-ID strap the ROM reads at boot
+// (rtl/iosb.sv), so it too changes only at reset.
+reg board_q605 = 1'b0;
+always @(posedge clk_sys) if (reset) board_q605 <= status[19];
+
 wire        sdr_line_valid;
 wire        sdr_wq_room;
+
 wire        mem_wp_valid;
 wire [31:2] mem_wp_addr;
 wire  [3:0] mem_wp_be;
@@ -667,8 +696,10 @@ end
 
 // Only settings latched under reset need the pending indicator.
 assign settings_pending = (ram_cfg != ram_cfg_osd)
+	|| (board_q605 != status[19])
+	|| pram_pending
 `ifndef VIDEO_512_OFF
-	|| (mon_12in != status[5])
+	|| (monitor != monitor_osd)
 `endif
 `ifndef ETHERNET_OFF
 	|| (eth_ena != status[6])
@@ -692,11 +723,13 @@ lc475 #(.AP040_HAS_FPU(0), .CLK_HZ(SYS_CLK_HZ), .RAM_ADDR_BITS(RAM_ADDR_BITS), .
 	.cuda_host_reset_n(~host_reset),
 	.cuda_reset_n(cuda_reset_n),
 	.cuda_storage_ready(cuda_storage_ready),
+	.nmi_button(status[21]),
 	.ce(1'b1),
 	.clk_vid(clk_vid),
 	.nreset_vid(nreset_vid),
 	.ram_cfg(ram_cfg),
-	.mon_sel({1'b0, mon_12in}),
+	.mon_sel(monitor),
+	.board_q605(board_q605),
 
 	.mem_req(mem_req),
 	.mem_write(mem_write),
@@ -733,11 +766,13 @@ lc475 #(.AP040_HAS_FPU(0), .CLK_HZ(SYS_CLK_HZ), .RAM_ADDR_BITS(RAM_ADDR_BITS), .
 	.vid_line_req(vid_line_req),
 	.vid_line_addr(vid_line_addr),
 	.vid_line_swap(vid_line_swap),
+	.vid_line_bytes(vid_line_bytes),
 	.VGA_R(mac_vga_r),
 	.VGA_G(mac_vga_g),
 	.VGA_B(mac_vga_b),
 	.VGA_HS(VGA_HS),
 	.VGA_VS(VGA_VS),
+	.VGA_F1(VGA_F1),
 	.VGA_HB(m_hblank),
 	.VGA_VB(m_vblank),
 	.CE_PIXEL(CE_PIXEL),
@@ -752,7 +787,7 @@ lc475 #(.AP040_HAS_FPU(0), .CLK_HZ(SYS_CLK_HZ), .RAM_ADDR_BITS(RAM_ADDR_BITS), .
 	.timestamp(TIMESTAMP),
 	.pram_h_we(pram_h_we),
 	.pram_h_addr(pram_h_addr),
-	.pram_h_wdata(sd_buff_dout),
+	.pram_h_wdata(pram_h_zero ? 16'h0000 : sd_buff_dout),
 	.pram_h_rdata(pram_h_rdata),
 	.pram_wr_stb(pram_wr_stb),
 
@@ -773,7 +808,7 @@ lc475 #(.AP040_HAS_FPU(0), .CLK_HZ(SYS_CLK_HZ), .RAM_ADDR_BITS(RAM_ADDR_BITS), .
 	.sd_buff_addr(sd_buff_addr),
 	.sd_buff_dout(sd_buff_dout),
 	.sd_buff_din(scsi_buff_din),
-	.sd_buff_wr(sd_buff_wr),
+	.sd_buff_wr(sd_buff_wr && (|scsi_ack)),
 
 	.dbg_berr(),
 	.dbg_berr_addr(),
@@ -874,12 +909,7 @@ wire userport_midi_in = (uart_mode == 8'd3) ? USER_IN[0] : 1'b1;
 wire userport_midi_in = (uart_mode == 8'd3) ? mt32_midi_rx : 1'b1;
 `endif
 wire serialIn = UART_RXD & userport_midi_in;
-`ifdef SWIM2_TRACE
-wire floppy_trace_tx;
-assign UART_TXD = floppy_trace_tx;
-`else
 assign UART_TXD = serialOut;
-`endif
 assign UART_RTS = serialRTS;
 assign UART_DTR = UART_DSR;
 
@@ -1033,37 +1063,54 @@ wire [26:2] sdr_beat_addr;
 wire [3:0]  sdr_beat_be;
 wire [31:0] sdr_beat_wdata, sdr_beat_rdata;
 
-`ifdef SWIM2
-// Floppy lock acts like the disk's write-protect tab: the loader samples it
-// together with the image's read-only flag when a disk is inserted, so
-// toggling it affects the next insert, never the disk the guest has mounted.
-// No reset needed, so it stays out of settings_pending.
-wire floppy_lock = status[18];
+// VRAM_SDRAM: the machine's 1 MB of VRAM is SDRAM bytes 63-64 MB (free in
+// every RAM size: 4-36 MB from 0, 68/100 MB also put a rank at 64-128 MB;
+// 128 MB module), reached through RAM's own path: beats on the bridge's
+// beat port, direct writes on its push port, fast read hits from its
+// retained line (vram_fast_hit below).  Elsewhere the beat port is RAM's.
+localparam [6:0] VRAM_SDR_TAG = 7'h3F;
+`ifdef VRAM_SDRAM
+wire        sdr_cpu_req  = mem_req && (mem_is_ram || mem_is_vram);
+wire [26:2] sdr_cpu_addr = mem_is_vram ? {VRAM_SDR_TAG, mem_addr[19:2]} : mem_addr[26:2];
+wire        sdr_wp_valid = mem_wp_valid || mem_vram_wp;
+wire [26:2] sdr_wp_addr  = mem_vram_wp ? {VRAM_SDR_TAG, mem_addr[19:2]} : mem_wp_addr[26:2];
+wire  [3:0] sdr_wp_be    = mem_vram_wp ? mem_be    : mem_wp_be;
+wire [31:0] sdr_wp_data  = mem_vram_wp ? mem_wdata : mem_wp_data;
+`else
+wire        sdr_cpu_req  = mem_req && mem_is_ram;
+wire [26:2] sdr_cpu_addr = mem_addr[26:2];
+wire        sdr_wp_valid = mem_wp_valid;
+wire [26:2] sdr_wp_addr  = mem_wp_addr[26:2];
+wire  [3:0] sdr_wp_be    = mem_wp_be;
+wire [31:0] sdr_wp_data  = mem_wp_data;
+`endif
+// the scanout port of the bridge (clk_ram, rtl/vram_scan.sv)
+wire        sc_req, sc_urgent, sc_take, sc_wvalid, sc_done;
+wire [26:4] sc_addr;
+wire  [1:0] sc_widx;
+wire [31:0] sc_wdata;
 
-// Guest reset drains media ownership; only PLL loss aborts the storage path.
-swim2_platform #(.CLK_HZ(SYS_CLK_HZ)) floppy (
-	.clk(clk_sys), .nreset(pll_locked), .guest_reset(reset), .init(~pll_locked),
-	.sdram_sz(sdram_sz), .EXT_BUS(floppy_ext_bus),
+`ifdef SWIM2
+lc475_floppy floppy (
+	.clk(clk_sys), .pll_locked(pll_locked), .mac_reset_n(!reset),
 	.sel(floppy_sel), .write(floppy_write), .addr(floppy_addr),
 	.wdata(floppy_wdata), .rdata(floppy_rdata),
 	.img_mounted(img_mounted[VD_FLOPPY]), .img_size(img_size),
-	.img_readonly(img_readonly | floppy_lock),
+	.img_readonly(img_readonly), .write_en(status[18]),
 	.sd_lba(sd_lba[VD_FLOPPY]), .sd_rd(sd_rd[VD_FLOPPY]), .sd_wr(sd_wr[VD_FLOPPY]),
-	.sd_ack(sd_ack[VD_FLOPPY]), .sd_buff_addr(sd_buff_addr), .sd_buff_dout(sd_buff_dout),
-	.sd_buff_wr(sd_buff_wr), .sd_buff_din(sd_buff_din[VD_FLOPPY]), .fault(floppy_fault),
-	.cpu_req(mem_req && mem_is_ram), .cpu_we(mem_write), .cpu_addr(mem_addr[26:2]),
+	.sd_ack(sd_ack[VD_FLOPPY]), .sd_buff_addr(sd_buff_addr[7:0]), .sd_buff_dout(sd_buff_dout),
+	.sd_buff_wr(sd_buff_wr), .sd_buff_din(sd_buff_din[VD_FLOPPY]),
+	.sdram_sz(sdram_sz), .init(~pll_locked),
+	.cpu_req(sdr_cpu_req), .cpu_we(mem_write), .cpu_addr(sdr_cpu_addr),
 	.cpu_be(mem_be), .cpu_wdata(mem_wdata), .cpu_ack(sdr_ack), .cpu_rdata(sdr_rdata),
 	.beat_req(sdr_beat_req), .beat_we(sdr_beat_we), .beat_addr(sdr_beat_addr),
 	.beat_be(sdr_beat_be), .beat_wdata(sdr_beat_wdata), .beat_ack(sdr_beat_ack),
 	.beat_rdata(sdr_beat_rdata), .beat_busy(sdr_busy), .beat_line_pending(sdr_line_pending)
-`ifdef SWIM2_TRACE
-	, .trace_tx(floppy_trace_tx)
-`endif
 );
 `else
-assign sdr_beat_req = mem_req && mem_is_ram;
+assign sdr_beat_req = sdr_cpu_req;
 assign sdr_beat_we = mem_write;
-assign sdr_beat_addr = mem_addr[26:2];
+assign sdr_beat_addr = sdr_cpu_addr;
 assign sdr_beat_be = mem_be;
 assign sdr_beat_wdata = mem_wdata;
 assign sdr_ack = sdr_beat_ack;
@@ -1083,7 +1130,17 @@ wire [31:0] vram_qa;
 assign mem_ack   = mem_ack_r | sdr_ack | vram_ack;
 assign mem_rdata = sdr_ack ? sdr_rdata : mem_is_vram ? vram_qa : mem_rdata_r;
 
-sdram_beat32 #(.RAM_CLK_HZ(RAM_CLK_HZ)) sdr
+// the bridge's reports for the VRAM read cache (VRAM_SDRAM, below)
+wire        sdr_rd_launch, sdr_rd_launch_pf, sdr_line_fill, sdr_pf_fill, sdr_pf_ok;
+wire [26:4] sdr_rd_launch_tag, sdr_pf_tag;
+wire [127:0] sdr_pf_data;
+`ifdef VRAM_SDRAM
+localparam SDR_PF = 1;
+`else
+localparam SDR_PF = 0;
+`endif
+
+sdram_beat32 #(.RAM_CLK_HZ(RAM_CLK_HZ), .PF_EN(SDR_PF), .PF_TAG(VRAM_SDR_TAG)) sdr
 (
 	.init      (~pll_locked),
 	.clk_sys   (clk_sys),
@@ -1102,11 +1159,27 @@ sdram_beat32 #(.RAM_CLK_HZ(RAM_CLK_HZ)) sdr
 	.line_data_o(sdr_line_data),
 	.line_pending_o(sdr_line_pending),
 	.line_pending_tag_o(sdr_line_pending_tag),
-	.wp_valid  (mem_wp_valid),
-	.wp_addr   (mem_wp_addr[26:2]),
-	.wp_be     (mem_wp_be),
-	.wp_data   (mem_wp_data),
+	.rd_launch_o(sdr_rd_launch),
+	.rd_launch_tag_o(sdr_rd_launch_tag),
+	.rd_launch_pf_o(sdr_rd_launch_pf),
+	.line_fill_o(sdr_line_fill),
+	.pf_fill_o (sdr_pf_fill),
+	.pf_ok_o   (sdr_pf_ok),
+	.pf_tag_o  (sdr_pf_tag),
+	.pf_data_o (sdr_pf_data),
+	.wp_valid  (sdr_wp_valid),
+	.wp_addr   (sdr_wp_addr),
+	.wp_be     (sdr_wp_be),
+	.wp_data   (sdr_wp_data),
 	.wq_room   (sdr_wq_room),
+	.sc_req    (sc_req),
+	.sc_addr   (sc_addr),
+	.sc_urgent (sc_urgent),
+	.sc_take   (sc_take),
+	.sc_wvalid (sc_wvalid),
+	.sc_widx   (sc_widx),
+	.sc_wdata  (sc_wdata),
+	.sc_done   (sc_done),
 
 	.SDRAM_DQ  (SDRAM_DQ),
 	.SDRAM_A   (SDRAM_A),
@@ -1241,6 +1314,86 @@ assign vram_ddr_addr     = 29'd0;
 assign vram_ddr_burstcnt = 8'd0;
 assign vram_ddr_din      = 64'd0;
 assign vram_ddr_be       = 8'd0;
+assign sc_req            = 1'b0;
+assign sc_urgent         = 1'b0;
+assign sc_addr           = 23'd0;
+`elsif VRAM_SDRAM
+//////////////////////////////////////////////////////////////////
+// VRAM — 1 MB in SDRAM (VRAM_SDR_TAG above).  CPU beats, direct writes
+// and fast read hits are RAM's path through sdram_beat32; the DAFB's lines
+// come through rtl/vram_scan.sv on the bridge's scanout port.  The DDR3
+// keeps the ROM, the perf snapshot and the Ethernet window.
+//////////////////////////////////////////////////////////////////
+assign vram_ack     = 1'b0;                // the bridge's sdr_ack answers VRAM beats
+assign vram_qa      = 32'd0;
+assign vram_wq_room = sdr_wq_room;
+// a fast hit: the read cache (rtl/vram_rcache.sv) or the bridge's
+// retained line holds the longword, and no write to that longword lands at
+// this edge (lc475 waits a clock for it, as it did for vram_ddr3's cache)
+wire vram_wr_now = mem_vram_wp || (mem_req && mem_is_vram && mem_write);
+wire        vrc_hit, vrc_filled;
+wire [31:0] vrc_data;
+vram_rcache #(.VRAM_TAG(VRAM_SDR_TAG)) vram_rcache_inst (
+	.clk(clk_sys),
+	.reset(~pll_locked),
+	.launch(sdr_rd_launch),
+	.launch_tag(sdr_rd_launch_tag),
+	.launch_pf(sdr_rd_launch_pf),
+	.fill(sdr_line_fill),
+	.fill_tag(sdr_line_tag),
+	.fill_data(sdr_line_data),
+	.pf(sdr_pf_fill),
+	.pf_ok(sdr_pf_ok),
+	.pf_tag(sdr_pf_tag),
+	.pf_data(sdr_pf_data),
+	.wr(vram_wr_now),
+	.wr_addr(mem_addr[19:2]),
+	.wr_be(mem_be),
+	.wr_data(mem_wdata),
+	.rd_addr(vram_fast_addr[19:2]),
+	.hit(vrc_hit),
+	.rd_data(vrc_data),
+	.filled(vrc_filled)
+);
+wire   vbl_hit = sdr_line_valid && (sdr_line_tag == {VRAM_SDR_TAG, vram_fast_addr[19:4]});
+assign vram_fast_hit  = (vrc_hit || vbl_hit) &&
+                        !(vram_wr_now && (mem_addr[19:2] == vram_fast_addr[19:2]));
+assign vram_fast_data = vrc_hit ? vrc_data :
+                        (vram_fast_addr[3:2] == 2'd0) ? sdr_line_data[127:96] :
+                        (vram_fast_addr[3:2] == 2'd1) ? sdr_line_data[95:64]  :
+                        (vram_fast_addr[3:2] == 2'd2) ? sdr_line_data[63:32]  :
+                                                        sdr_line_data[31:0];
+// perf (pages 5-6): 0 reads answered from the cache or line, 1 VRAM read
+// beats launched (misses), 9 streamed lines that came in
+assign vram_perf_ev = {2'd0, sdr_pf_fill && sdr_pf_ok && (sdr_pf_tag[26:20] == VRAM_SDR_TAG), 7'd0,
+                       sdr_rd_launch && (sdr_rd_launch_tag[26:20] == VRAM_SDR_TAG), vram_fast_take};
+assign vram_ddr_req      = 1'b0;
+assign vram_ddr_we       = 1'b0;
+assign vram_ddr_addr     = 29'd0;
+assign vram_ddr_burstcnt = 8'd0;
+assign vram_ddr_din      = 64'd0;
+assign vram_ddr_be       = 8'd0;
+
+vram_scan #(.VRAM_TAG(VRAM_SDR_TAG)) vram_scan_inst (
+	.clk_ram(clk_ram),
+	.reset_ram(~pll_locked),
+	.clk_vid(clk_vid),
+	.reset_vid(!nreset_vid),
+	.vid_col_word(vid_col_word),
+	.vid_line_req(vid_line_req),
+	.vid_line_addr(vid_line_addr),
+	.vid_line_bytes(vid_line_bytes),
+	.vid_line_swap(vid_line_swap),
+	.vid_rdata(vid_rdata),
+	.sc_req(sc_req),
+	.sc_addr(sc_addr),
+	.sc_urgent(sc_urgent),
+	.sc_take(sc_take),
+	.sc_wvalid(sc_wvalid),
+	.sc_widx(sc_widx),
+	.sc_wdata(sc_wdata),
+	.sc_done(sc_done)
+);
 `else
 //////////////////////////////////////////////////////////////////
 // VRAM — 1 MB in DDR3 with an M10K ping-pong scanline cache
@@ -1296,6 +1449,9 @@ vram_ddr3 #(
 	.vram_ddr_dout(DDRAM_DOUT),
 	.vram_ddr_rvalid(vram_ddr_rvalid)
 );
+assign sc_req    = 1'b0;
+assign sc_urgent = 1'b0;
+assign sc_addr   = 23'd0;
 `endif
 
 //////////////////////////////////////////////////////////////////
@@ -1348,7 +1504,7 @@ reg        ddr_wait_data;                  // read issued, awaiting DOUT_READY
 // here (lc475 bus_rom_match) -- the I-cache's fill of a ROM line is one
 // DDR3 round trip instead of four.  ROM changes only by a boot0.rom download.
 reg [127:0] rom_line;                      // longword 0 in [127:96]
-reg  [19:4] rom_line_tag;
+reg  [22:4] rom_line_tag;                  // as the CPU addressed it, unmasked
 reg         rom_line_valid = 1'b0;
 reg   [1:0] ddr_rd_word;
 reg         ddr_rd_beat1;                  // the line's first 64-bit beat is in
@@ -1362,9 +1518,20 @@ assign     eth_mem_rvalid = ddr_wait_eth && DDRAM_DOUT_READY;
 //   word 0       {seq, "PERF" 0x50455246}   written first
 //   words 1-21   {counter 2k+1, counter 2k} for k = 0..20
 //   word 22      {seq, ~0x50455246}         closes the snapshot
-//   words 23-26  the CPU's last F-line / illegal trap (perf_counters reads
-//                42-49; layout in ap68040_backend dbg_trap), after the
-//                trailer so perflog.py's 23-word snapshot is unchanged
+//   words 23-26  the CPU's code sampler (ap68040 PROF, cpu040 sets it):
+//                four samples {PC, operation word, next word}, printed by
+//                perflog.py as its "P" lines; without PROF the last
+//                F-line / illegal trap (ap68040_backend dbg_trap).  After
+//                the trailer so perflog.py's 23-word snapshot is unchanged
+//   words 27-30  counters 50-57, the CPU's own stalls (perf_counters.sv),
+//                after the trap capture, read by perflog.py as c42-c49
+//   words 31-33  counters 58-63, perflog.py c50-c55: VRAM read waits
+//                or early shadow and RAM line write waits with VRAM_SDRAM
+//   words 34-161 the exception recorder (perf_counters.sv): 64 rows of
+//                {PC, fault address} {vector/format/SR, time}, the first 48
+//                exceptions since the CPU's reset and a ring of later ones
+//   word 162     {recorder rows/ring/$A5, exceptions since reset}
+// Every read waits a clock for perf_rd_data (the recorder's block RAM).
 // A reader that finds the two seq fields equal has a whole snapshot.  The
 // counters are read one per clock while the copy runs, so a snapshot spans a
 // few microseconds; nothing is cleared or frozen.  Writes go after every
@@ -1379,9 +1546,9 @@ localparam PERF_DDR = 0;
 reg [17:0] perf_ddr_tick = 18'd0;
 reg [31:0] perf_ddr_seq = 32'd0;
 reg        perf_ddr_busy = 1'b0;
-reg  [4:0] perf_ddr_word = 5'd0;           // 0-22
-reg  [1:0] perf_ddr_phase = 2'd0;
-reg  [5:0] perf_ddr_idx = 6'd0;
+reg  [7:0] perf_ddr_word = 8'd0;           // 0-162
+reg  [2:0] perf_ddr_phase = 3'd0;
+reg  [8:0] perf_ddr_idx = 9'd0;
 reg [31:0] perf_ddr_lo = 32'd0;
 reg        perf_ddr_req = 1'b0;
 reg [63:0] perf_ddr_data = 64'd0;
@@ -1392,42 +1559,48 @@ always @(posedge clk_sys) begin
 	perf_ddr_tick <= perf_ddr_tick + 1'b1;
 	if (perf_ddr_accept) begin
 		perf_ddr_req <= 1'b0;
-		if (perf_ddr_word == 5'd26) perf_ddr_busy <= 1'b0;
+		if (perf_ddr_word == 8'd162) perf_ddr_busy <= 1'b0;
 		else perf_ddr_word <= perf_ddr_word + 1'b1;
 	end
 	else if (!perf_ddr_busy) begin
 		if (PERF_DDR && perf_ddr_tick == 18'd0) begin
 			perf_ddr_busy  <= 1'b1;
 			perf_ddr_seq   <= perf_ddr_seq + 1'b1;
-			perf_ddr_word  <= 5'd0;
-			perf_ddr_phase <= 2'd0;
+			perf_ddr_word  <= 8'd0;
+			perf_ddr_phase <= 3'd0;
 		end
 	end
 	else if (!perf_ddr_req) begin
+		// (a clock between setting perf_rd_idx and taking perf_rd_data: the
+		// exception recorder's rows come from a block RAM)
 		case (perf_ddr_phase)
-		2'd0:
-			if (perf_ddr_word == 5'd0) begin
+		3'd0:
+			if (perf_ddr_word == 8'd0) begin
 				perf_ddr_data <= {perf_ddr_seq, PERF_MAGIC};
 				perf_ddr_req  <= 1'b1;
 			end
-			else if (perf_ddr_word == 5'd22) begin
+			else if (perf_ddr_word == 8'd22) begin
 				perf_ddr_data <= {perf_ddr_seq, ~PERF_MAGIC};
 				perf_ddr_req  <= 1'b1;
 			end
 			else begin
-				perf_ddr_idx   <= (perf_ddr_word > 5'd22) ? {perf_ddr_word - 5'd2, 1'b0}
-				                                           : {perf_ddr_word - 5'd1, 1'b0};
-				perf_ddr_phase <= 2'd1;
+				perf_ddr_idx   <= (perf_ddr_word >= 8'd162) ? 9'd320 :
+				                  (perf_ddr_word >= 8'd34)  ? {perf_ddr_word, 1'b0} - 9'd4 :
+				                  (perf_ddr_word > 8'd22)   ? {perf_ddr_word, 1'b0} - 9'd4 :
+				                                              {perf_ddr_word, 1'b0} - 9'd2;
+				perf_ddr_phase <= 3'd1;
 			end
-		2'd1: begin
+		3'd1: perf_ddr_phase <= 3'd2;
+		3'd2: begin
 			perf_ddr_lo    <= perf_rd_data;
 			perf_ddr_idx   <= perf_ddr_idx + 1'b1;
-			perf_ddr_phase <= 2'd2;
+			perf_ddr_phase <= 3'd3;
 		end
+		3'd3: perf_ddr_phase <= 3'd4;
 		default: begin
 			perf_ddr_data  <= {perf_rd_data, perf_ddr_lo};
 			perf_ddr_req   <= 1'b1;
-			perf_ddr_phase <= 2'd0;
+			perf_ddr_phase <= 3'd0;
 		end
 		endcase
 	end
@@ -1446,7 +1619,7 @@ wire        rom_cache_hit;
 wire [127:0] rom_cache_data;
 `endif
 reg         rom_cache_fill_we = 1'b0;
-reg  [19:4] rom_cache_fill_addr = 16'd0;
+reg  [22:4] rom_cache_fill_addr = 19'd0;
 reg [127:0] rom_cache_fill_data = 128'd0;
 reg         rom_cache_checking = 1'b0;
 reg         rom_ddr_pend = 1'b0;
@@ -1456,7 +1629,7 @@ rom_cache_128k rom_cache (
 	.clk(clk_sys),
 	.rst(reset),
 	.lookup_req(mem_req && mem_is_rom && !mem_write),
-	.lookup_addr(mem_addr[19:4]),
+	.lookup_addr(mem_addr[22:4]),
 	.lookup_hit(rom_cache_hit),
 	.lookup_data(rom_cache_data),
 	.fill_we(rom_cache_fill_we),
@@ -1480,7 +1653,7 @@ always @(posedge clk_sys) begin
 		rom_cache_checking <= 0;
 		if (rom_cache_hit) begin
 			rom_line       <= rom_cache_data;
-			rom_line_tag   <= mem_addr[19:4];
+			rom_line_tag   <= mem_addr[22:4];
 			rom_line_valid <= 1;
 			case (mem_addr[3:2])
 				2'd0: mem_rdata_r <= rom_cache_data[127:96];
@@ -1561,23 +1734,27 @@ always @(posedge clk_sys) begin
 			// file bytes are big-endian in the 32-bit lane: swap the
 			// little-endian ioctl halfword and replicate across lanes,
 			// steering with BE
-			ddram_addr     <= DDR_ROM_BASE | {10'd0, ioctl_a[19:3]};
+			// (up to 8 MB; bytes past it are acknowledged and dropped)
+			ddram_addr     <= DDR_ROM_BASE | {9'd0, ioctl_a[22:3]};
 			ddram_din      <= {4{{ioctl_d[7:0], ioctl_d[15:8]}}};
 			ddram_be       <= ioctl_a[1] ? (ioctl_a[2] ? 8'h30 : 8'h03)
 			                             : (ioctl_a[2] ? 8'hC0 : 8'h0C);
 			ddram_burstcnt <= 8'd1;
-			ddram_we       <= 1;
+			ddram_we       <= (ioctl_a[26:23] == 4'd0);
 			ioctl_pend     <= 0;
 			ioctl_wait     <= 0;
 		end
 		else if (rom_ddr_pend) begin
-			ddram_addr     <= DDR_ROM_BASE | {12'd0, mem_addr[19:4], 1'b0};
+			// the image mirrors at its own size (rom_mask); the line tag and
+			// the ROM cache keep the unmasked address, so a mirror is just
+			// another line holding the same bytes
+			ddram_addr     <= DDR_ROM_BASE | {9'd0, mem_addr[22:4] & rom_mask, 1'b0};
 			ddram_burstcnt <= 8'd2;
 			ddram_rd       <= 1;
 			ddr_rd_word    <= mem_addr[3:2];
 			ddr_rd_beat1   <= 0;
 			rom_line_valid <= 0;
-			rom_line_tag   <= mem_addr[19:4];
+			rom_line_tag   <= mem_addr[22:4];
 			ddr_wait_data  <= 1;
 			rom_ddr_pend   <= 0;
 		end
@@ -1612,9 +1789,9 @@ always @(posedge clk_sys) begin
 			ddr_wait_eth   <= !eth_mem_we;
 			eth_mem_accept <= 1;
 		end
-		// the perf snapshot, behind everything: 23 single beats per 10.5 ms
+		// the perf snapshot, behind everything: 163 single beats per 10.5 ms
 		else if (perf_ddr_req && !perf_ddr_accept) begin
-			ddram_addr      <= DDR_PERF_BASE | {24'd0, perf_ddr_word};
+			ddram_addr      <= DDR_PERF_BASE | {23'd0, perf_ddr_word};
 			ddram_din       <= perf_ddr_data;
 			ddram_be        <= 8'hFF;
 			ddram_burstcnt  <= 8'd1;

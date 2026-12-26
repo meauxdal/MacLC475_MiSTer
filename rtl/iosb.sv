@@ -31,6 +31,16 @@ module iosb
 (
 	input         clk,
 	input         nreset,
+	// Board model strap, latched by the top level under reset: 0 = LC 475
+	// ($A55A2221), 1 = Quadra 605 ($A55A2225).  On the real board this is the
+	// J118 jumper; the two machines are otherwise the same hardware.
+	input         board_q605,
+	// The 68040's RSTO (RESET instruction), low for 512 bus clocks.  On the
+	// real board it resets the I/O chips but not Cuda, the memory controller
+	// or the disks.  NetBSD reboots by jumping to ROM+$90, whose RESET must
+	// put VIA1 back to inputs (Cuda's TIP/BYTEACK idle) and quiet the EASC
+	// and SCC, or the ROM hangs before the chime.
+	input         cpu_rsto_n,
 	input         cuda_power_reset_n,
 	input         cuda_host_reset_n,
 	output        cuda_reset_n,
@@ -103,6 +113,7 @@ module iosb
 	input  [24:0] ps2_mouse,
 	output [63:0] debug_adb_mouse,
 	output [63:0] debug_adb_host,
+	output [31:0] debug_scc,        // se30_scc dbg: {accesses, ptr, /INT, MIE, IP, RR0 B}
 
 	// Unix seconds from the HPS to CUDA
 	input  [32:0] timestamp,
@@ -139,6 +150,9 @@ wire       e_falling = e_pulse &&  ephase;
 
 reg        tick_60hz;
 wire       tick_pulse;
+
+// The I/O chips' reset: the machine's, or the CPU's RESET instruction.
+wire io_nreset = nreset && cpu_rsto_n;
 
 rate_enable #(.CLK_HZ(SYS_CLK_HZ), .RATE_HZ(1_566_720)) via_rate (
 	.clk(clk), .nreset(nreset), .ce(ce), .tick(e_pulse)
@@ -208,7 +222,7 @@ via6522 via1 (
 	.rising    (e_rising),
 	.falling   (e_falling),
 	.timer_tick(e_falling),        // T1/T2 count at the 783 kHz E rate
-	.reset     (!nreset),
+	.reset     (!io_nreset),
 
 	.addr      (via1_addr),
 	.wen       (via1_wen),
@@ -805,14 +819,14 @@ assign scc_txd_a = scc_txd_int;
 `endif  // SCSI_TRACE
 
 //----------------------------------------------------------------------------
-// EASC — stereo FIFO (every Mac OS sound) plus the wavetable boot chime
+// EASC — stereo FIFOs with the CD-XA decoder the ROM's startup chime uses
 //----------------------------------------------------------------------------
 wire        asc_stb = ce && (astate == A_IDLE) && sel && !ack && sel_asc;
 wire [31:0] asc_rdata;
 
 easc #(.SYS_CLK_HZ(SYS_CLK_HZ)) easc (
 	.clk(clk),
-	.nreset(nreset),
+	.nreset(io_nreset),
 	.ce(ce),
 
 	.sel(asc_stb),
@@ -857,45 +871,70 @@ wire [1:0] scc_rs    = { addr[2], scc_a1 };
 wire [7:0] scc_wbyte = scc_word0 ? wdata[31:24] : wdata[15:8];
 wire [7:0] scc_rdata;
 wire       _scc_irq;
-wire       scc_irq   = ~_scc_irq;    // scc.v drives an active-low pin
+wire       scc_irq   = ~_scc_irq;    // /INT is active low
 
-// Alternate PCLK edges; serial baud timing uses the full system clock.
-wire scc_edge;
-reg scc_phase;
-wire scc_cep = scc_edge && !scc_phase;
-wire scc_cen = scc_edge && scc_phase;
-rate_enable #(.CLK_HZ(SYS_CLK_HZ), .RATE_HZ(15_667_200)) scc_rate (
-	.clk(clk), .nreset(nreset), .ce(ce), .tick(scc_edge)
+// The chip is db0's 8530 (rtl/se30_scc.v + rtl/se30_scc_chan.v), written to
+// Zilog's 1986 manual.  It replaced the MacLC-lineage scc.v, whose
+// interrupt model left a level-4 source pending into NetBSD's kernel.
+//
+// Board clocks.  PCLK is C7M, 7.8336 MHz (the rate the old model ran its
+// control logic at).  Both /RTxC pins carry the 3.6864 MHz clock the
+// Serial Driver's baud constants assume (TC 10 = 9600 baud at x16).  /TRxC
+// gets a virtual 1 MHz clock: what a MIDI interface drives onto HSKi, so a
+// guest that clocks x32 from TRxC runs at 31250 baud.  The clock levels
+// toggle on rate_enable ticks at twice their frequency, exact on average;
+// the chip counts their edges, so the baud rates come out exact too.
+wire scc_pclk, scc_rtxc_tick, scc_trxc_tick;
+reg  scc_rtxc = 1'b0, scc_trxc = 1'b0;
+rate_enable #(.CLK_HZ(SYS_CLK_HZ), .RATE_HZ(7_833_600)) scc_pclk_rate (
+	.clk(clk), .nreset(nreset), .ce(ce), .tick(scc_pclk)
+);
+rate_enable #(.CLK_HZ(SYS_CLK_HZ), .RATE_HZ(2 * 3_686_400)) scc_rtxc_rate (
+	.clk(clk), .nreset(nreset), .ce(ce), .tick(scc_rtxc_tick)
+);
+rate_enable #(.CLK_HZ(SYS_CLK_HZ), .RATE_HZ(2 * 1_000_000)) scc_trxc_rate (
+	.clk(clk), .nreset(nreset), .ce(ce), .tick(scc_trxc_tick)
 );
 always @(posedge clk) begin
-	if (!nreset) scc_phase <= 0;
-	else if (scc_edge) scc_phase <= ~scc_phase;
+	if (scc_rtxc_tick) scc_rtxc <= ~scc_rtxc;
+	if (scc_trxc_tick) scc_trxc <= ~scc_trxc;
 end
 
-reg scc_cs;
+// One clk per access; the chip latches its read byte on it and holds it.
+reg scc_stb;
 
-scc #(.SYS_CLK_HZ(SYS_CLK_HZ)) scc_inst
-(
-	.clk       (clk),
-	.cep       (scc_cep),
-	.cen       (scc_cen),
-	.rtxc_en   (1'b0),        // reserved in scc.v; the BRG is driven off clk
-	.reset_hw  (~nreset),
-	.cs        (scc_cs),
-	.we        (write),
-	.rs        (scc_rs),
-	.wdata     (scc_wbyte),
-	.rdata     (scc_rdata),
-	._irq      (_scc_irq),
-	.rxd       (scc_rxd_a),
-	.txd       (scc_txd_int),
-	.cts       (scc_cts_a),
-	.rts       (scc_rts_a),
-	.rxd_b     (scc_rxd_b),
-	.txd_b_out (scc_txd_b),
-	.dcd_a     (1'b1),        // Quadra 800 is ADB: DCD is not mouse quadrature
-	.dcd_b     (1'b1),
-	.wreq      ()             // W/REQ unused -- no SCC DMA on this machine
+// The ports.  Channel A, the modem port, is the MiSTer UART.  HSKi
+// carries the UART's flow control to RR0's CTS bit with the polarity the
+// hardware trial settled (UART_CTS reaches the bit uninverted; RR0 reads
+// the /CTS pin inverted, so the pin gets the complement).  The Mac's DTR
+// (HSKo), which the Serial Driver asserts while the port is open, goes
+// out as UART_RTS, active low.  Channel B, the printer port, has no pins:
+// RxD idles at mark.  GPi (/DCD) is idle on both.  TxD idles at mark
+// while the transmitter is off, so it isn't gated on /RTS.
+wire scc_hsko_a;
+assign scc_rts_a = ~scc_hsko_a;
+
+se30_scc scc_inst (
+	.clk     (clk),
+	.pclk_en (scc_pclk),
+	.rtxca   (scc_rtxc),
+	.rtxcb   (scc_rtxc),
+	.a_trxc  (scc_trxc),
+	.b_trxc  (scc_trxc),
+	.reset_n (io_nreset),     // RSTO resets the chip too (98384c8)
+	.stb     (scc_stb),
+	.rd      (~write),
+	.a1      (scc_rs[0]),     // A/B: 1 = channel A
+	.a2      (scc_rs[1]),     // D/C: 1 = data
+	.wdata   (scc_wbyte),
+	.rdata   (scc_rdata),
+	.irq_n   (_scc_irq),
+	.w_req_n (),              // W/REQ unused -- no SCC DMA on this machine
+	.a_rxd   (scc_rxd_a), .a_hski(~scc_cts_a), .a_gpi(1'b0),
+	.b_rxd   (scc_rxd_b), .b_hski(1'b1),       .b_gpi(1'b0),
+	.a_txd   (scc_txd_int), .a_txd_en(), .a_hsko(scc_hsko_a),
+	.b_txd   (scc_txd_b),   .b_txd_en(), .b_hsko(),
+	.dbg     (debug_scc)
 );
 
 // write byte: highest enabled lane (VIA registers never span lanes)
@@ -924,7 +963,7 @@ always @(posedge clk) begin
 		sdma_rd <= 0; sdma_wr <= 0; sdma_left <= 0;
 		sdma_shift <= 0; sdma_wbyte <= 0; sdma_be <= 0;
 		sdma_watch <= 0; sdma_fault <= 0;
-		scc_cs <= 0;
+		scc_stb <= 0;
 	end
 	else if (ce) begin
 		ack        <= 0;
@@ -1031,16 +1070,12 @@ always @(posedge clk) begin
 					end
 				end
 				else if (sel_scc) begin
-					// The SCC's register protocol needs the CS window to span
-					// a cen pulse (that is where the access is consumed), and
-					// then needs CS LOW across another cen pulse -- that is
-					// where scc.v clears cs_access_done and applies the
-					// deferred pointer cleanup and RX-FIFO pop.  Acking here
-					// would collapse both into one beat and swallow every
-					// second access, so hold the ack until A_SCC_REL.
-					ack    <= 0;
-					scc_cs <= 1;
-					astate <= A_SCC_ACC;
+					// One strobe clk for the chip (A_SCC_ACC), then the
+					// held read byte a clk later (A_SCC_REL), where the ack
+					// goes.
+					ack     <= 0;
+					scc_stb <= 1;
+					astate  <= A_SCC_ACC;
 				end
 `ifdef SWIM2
 				// SWIM reads occupy the upper byte of each 16-bit word.
@@ -1071,11 +1106,18 @@ always @(posedge clk) begin
 					sdma_watch <= 0;
 					astate     <= A_SDMA;
 				end
-				// $5FFFFFFC is the board ID the ROM keys the model on (MAME
-				// macquadra605.cpp): A55A2225 = Quadra 605, A55A2221 =
-				// LC/Performa 475, A55A222E = LC 575.  VIA1 PA does not
-				// distinguish them.
-				else if (sel_id) rdata <= (addr == 26'h3FFFFFF) ? 32'hA55A2221 : 32'hA55A2BAD;
+				// $5FFFFFFC is the board ID.  The ROM ($40804BE4) wants it
+				// read-only with $A55A in the high word, then matches the
+				// low word exactly against its ProductInfo table; an ID with
+				// no entry hangs the ROM.  Low word = $22, then family in
+				// bits 7:2 (bit 2 is J118: LC 475 vs Quadra 605), then the
+				// clock strap in bits 1:0 (0/1/2 = 20/25/33 MHz, which sets
+				// MEMCjr refresh).  $2221 = LC/Performa 475 (Gestalt 89),
+				// $2225 = Quadra 605 (94); the 33 MHz IDs ($2222, $2226,
+				// $222E LC 575) belong to a 33 MHz build.  VIA1 PA does not
+				// distinguish the models.
+				else if (sel_id) rdata <= (addr == 26'h3FFFFFF) ?
+					(32'hA55A2221 | {29'd0, board_q605, 2'b00}) : 32'hA55A2BAD;
 				else rdata <= 32'h0;             // inert device space
 			end
 		end
@@ -1095,20 +1137,17 @@ always @(posedge clk) begin
 			ack    <= 1;
 			astate <= A_IDLE;
 		end
-		// SCC access, phase 1: CS is high.  scc.v consumes the access on the
-		// cen pulse; rdata is combinational and valid for the whole window, and
-		// the RX-FIFO pop is deferred to CS release, so sampling it on this
-		// same edge captures the pre-pop byte -- which is what a real CPU
-		// latching late in the cycle would see.
-		A_SCC_ACC: if (scc_cen) begin
-			rdata  <= {4{scc_rdata}};   // MAME mirrors the byte across the word
-			scc_cs <= 0;
-			astate <= A_SCC_REL;
+		// SCC access: the strobe is high for this one clk, and the chip
+		// does the access (its side effects and the read-byte latch) on
+		// this edge.  The 8530's recovery time is left to the guest, as on
+		// the real board.
+		A_SCC_ACC: begin
+			scc_stb <= 0;
+			astate  <= A_SCC_REL;
 		end
-		// Phase 2: CS is low across a cen pulse, which is where scc.v clears
-		// cs_access_done and applies the pointer cleanup / FIFO pop.  Only then
-		// is the chip ready for the next access, so the ack goes here.
-		A_SCC_REL: if (scc_cen) begin
+		// The chip's read byte is now held: capture it and ack.
+		A_SCC_REL: begin
+			rdata  <= {4{scc_rdata}};   // MAME mirrors the byte across the word
 			ack    <= 1;
 			astate <= A_IDLE;
 		end
@@ -1169,11 +1208,22 @@ always @(posedge clk) begin
 end
 
 //----------------------------------------------------------------------------
-// 3-level autovector scheme: SCC=4, VIA2=2, VIA1=1
+// Autovector levels: SCC=4, VIA2=2, VIA1=1, Cuda NMI=7.
+//
+// A/UX interrupt mode: VIA1 PB6 (vAUXIntEnb) driven low as an output moves
+// VIA1 from level 1 to level 6. NetBSD/mac68k turns it on for every
+// MACH_CLASSQ machine (LC475, Q605) and installs via1_intr only on level 6;
+// with VIA1 left on level 1 its T1 interrupt hits intr_noint, is never
+// cleared, and the kernel hangs in mac68k_calibrate_delay. PB6 is an input
+// (DDRB = 0) after reset, so the Mac OS ROM keeps the classic levels.
+// Sound stays on VIA2 CB1; no level-5 source yet.
 //----------------------------------------------------------------------------
-assign ipl_n = !cuda_nmi_n ? 3'b000 :
-               scc_irq     ? 3'b011 :
-               via2_active ? 3'b101 :
-               via1_irq    ? 3'b110 : 3'b111;
+wire aux_mode = via1_pbt[6] && !via1_pbo[6];
+
+assign ipl_n = !cuda_nmi_n            ? 3'b000 :
+               aux_mode && via1_irq   ? 3'b001 :
+               scc_irq                ? 3'b011 :
+               via2_active            ? 3'b101 :
+               !aux_mode && via1_irq  ? 3'b110 : 3'b111;
 
 endmodule

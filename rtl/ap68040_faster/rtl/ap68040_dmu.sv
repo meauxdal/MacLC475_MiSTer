@@ -65,7 +65,171 @@ module ap68040_dmu
 	// cacheable, and the bus's TCI comes too late to stop a speculative read.
 	parameter bit          PA_IO_SERIAL = 0,
 	parameter logic [31:0] PA_C0_MASK = 32'h0, PA_C0_MATCH = 32'h0,
-	parameter logic [31:0] PA_C1_MASK = 32'h0, PA_C1_MATCH = 32'h0
+	parameter logic [31:0] PA_C1_MASK = 32'h0, PA_C1_MATCH = 32'h0,
+	// A plain store that misses the cache (or with the cache off) goes from
+	// E_IDLE straight to E_BUS, deciding there what E_W_PART would decide
+	// two clocks later, and its bus transfer leaves DC1's lookup good
+	// (e_busq).  A store's last piece answers WB at its TA instead of
+	// through E_W_DONE.  (Loads gain nothing from the first: a
+	// noncachable read waits at E_S_START for the older instructions
+	// anyway, dm_older.)
+	parameter bit          FAST_BUS = 1,
+	// A physical window whose reads have no side effects (a frame buffer
+	// that PA_IO_SERIAL makes serialized): a plain read there goes from
+	// E_S_START straight to E_BUS without waiting for the older
+	// instructions.  Should one of them discard it, nothing was disturbed.
+	// Mask 0: off.
+	parameter logic [31:0] PA_NS_MASK = 32'h0, PA_NS_MATCH = 32'h0,
+	// A load or copyback store across two cache lines, both hits (the fast
+	// split job): E_IDLE starts its second lookup itself (no E_S_START
+	// clock) and E_SP_3 answers DC2 (no E_S_DONE clock).  8 clocks a
+	// split operand become 6.  0: as before.
+	parameter bit          FAST_SPLIT = 1,
+	// A load across two cache lines makes its second lookup in DC1 (MC68040UM
+	// 4.2: two cache accesses): DC1 keeps the uop a second clock, reads the
+	// next line's set, and DC2 answers from both captures like any fast
+	// load.  Only inside one 2 KB block (the next line has the same tag and
+	// page), with both lines hits and nothing writing either meanwhile;
+	// anything else takes the engine's split job as before.  0: off.
+	parameter bit          DC1_SPLIT = 1,
+	// A store that misses and allocates its line (copyback) takes the two
+	// shortcuts a load's miss has: the line read goes to the bus from
+	// E_IDLE or E_S_ACT with victim selection in parallel (no E_FILL, E_FILLW,
+	// E_FILL_W, E_BUS), and with no dirty victim the fill's own result
+	// answers the lookup (no E_S_XL, E_S_XLW, E_S_XL2, E_S_ACT).  0: off.
+	parameter bit          FAST_STMISS = 1,
+	// A load's own line fill answers it at the beat that brings its bytes
+	// (critical long word first), not at the line's last beat: MC68040UM
+	// 4.6.1, the line read buffer makes the requested data "immediately
+	// available to the IU".  The engine stays on the bus, installs the line
+	// at the last beat and goes idle; while it waits, other accesses that
+	// hit in the cache go on ("other IU accesses that hit in the cache are
+	// supplied data").  0: off (the answer at the last beat).
+	parameter bit          EARLY_LD = 1,
+	// A slow DC2 job whose E_S_START would only copy DC2's lookup and go on
+	// to E_S_ACT does that copy as it is scheduled and starts in E_S_ACT, a
+	// clock sooner (a miss's line read goes to the bus a clock earlier).
+	// 0: through E_S_START as before.
+	parameter bit          FAST_SSTART = 1,
+	// ... and the beat that answers a load (EARLY_LD) releases DC2 in its
+	// own clock, its long word taken from the bus there, instead of through
+	// the registered answer a clock later.  MC68040UM 10.1: a miss adds
+	// "the number of clocks for the memory access (first bus cycle if the
+	// operand access results in a line memory access)".  0: registered.
+	parameter bit          FAST_ANS = 1,
+	// ... and while that fill finishes, a later load of the same line is
+	// answered from the line read buffer once the long words it needs have
+	// arrived (4.6.1: the buffer's data is available to the IU as it
+	// arrives), not after the install.  0: off (it waits for the install).
+	parameter bit          LB_LD = 1,
+	// A store's own line fill (FAST_STMISS, the miss allocating its line)
+	// installs the line and releases DC2 at its last beat's TA, as a load's
+	// does (no E_FILL_INS, E_S_NEXT, E_S_DONE): the store then writes the way
+	// just installed in WB, two clocks after the install.  And a copyback
+	// store's slow job skips E_S_START as a load's does (FAST_SSTART).
+	// MC68040UM 4.4.2: the new line "is then updated with the write data".
+	// 0: through E_FILL_INS as before.
+	parameter bit          FAST_STDONE = 1,
+	// An instruction with no memory access in DC1 does not wait there for
+	// the engine (a fill, a push, a store's job): it has nothing to look up.
+	// 0: it waits as a memory access does.
+	parameter bit          FREE_DC1 = 1,
+	// LB_LD answers a load from the beat arriving this clock as well as the
+	// beats already collected (see lb_beat).  0: collected beats only.
+	parameter bit          LB_BEAT = 1,
+	// The dirty victim waiting in the push buffer goes to the bus from
+	// E_IDLE (the request set up and raised there, as E_S_ACT does for a
+	// fill) rather than through E_PUSHV_B and E_BUS: two clocks earlier.
+	// MC68040UM 4.6.2: the push follows the line read.  0: as before.
+	parameter bit          FAST_PUSH = 1,
+	// FAST_PUSH's request is up before E_IDLE's edge: from the fill's
+	// beats on (an early fill, which ends straight in E_IDLE) the BIU takes
+	// it back to back at the fill's last TA (its B2B), and in E_IDLE itself
+	// from the push buffer's registers, so the push's TS follows the line
+	// read at once (MC68040UM 4.6.2) rather than two clocks later.  Kit 2:
+	// a victim push costs silicon about what a CPUSHA push does.
+	// 0: E_IDLE raises e_breq for the next clock, as before.
+	// A83 (on) crashed in Speedometer's graphics tests: Unimplemented
+	// Instruction at ROM 4080E71A, mid BSR.W, a return address off by 2.
+	// On again on trial: that fits a lost half of a stack push across two
+	// lines, the store_holds race fixed for A87 (st_holds1), which a
+	// faster push could make likelier.  memsweep passes with it on and the
+	// fix in.  If it crashes again, turn it off.
+	parameter bit          PRE_PUSH = 1,
+	// CPUSH's scan pushes a dirty line from E_M_SCAN2 itself: the scan's
+	// stolen read already holds the set's data and tags, so the line goes
+	// to the push buffer there (E_PUSHV_W's work) and E_PUSHV and E_PUSHVW
+	// go; after the push the scan goes on at the next way, its valid and
+	// dirty copy kept by the write port, not from E_M_SCAN's reread of
+	// the set.  About 14 clocks a dirty line become 9 (zero-wait memory).
+	// Silicon's kit 2 rows put a CPUSHA push at about a victim push's
+	// cost.  0: E_PUSHV, then the set read again.
+	parameter bit          FAST_CPUSH = 1,
+	// An unlocked read-modify-write's miss (ADDQ #,(An) and the like) skips
+	// E_S_START and is answered at its fill's last beat, as a load's is: its
+	// read is a load's (MC68040UM 4.6.1) and its write in WB a hit in the way
+	// just installed.  0: E_S_START, then E_FILL_INS, E_S_ACT, E_S_NEXT, E_S_DONE.
+	parameter bit          FAST_RMW = 1,
+	// A copyback store that misses and allocates its line (FAST_STDONE) is
+	// answered at its fill's first beat, as a load is (EARLY_LD), not at the
+	// last: it goes on to WB while the line comes in, and WB merges its bytes
+	// into the line read buffer (bo_line, the later beats keeping out of
+	// them), so the line is installed dirty at the last beat with the store
+	// in it.  The instructions behind it go on meanwhile, and the next miss
+	// reaches DC2 as the fill ends instead of about four clocks after.
+	// Silicon's kit 2 rows have a store miss cost what a load miss does.
+	// MC68040UM 4.4.2, 4.6.1.  0: answered at the last beat (FAST_STDONE).
+	parameter bit          EARLY_ST = 1,
+	// Forward an aligned copyback RMW long word to EX at its beat.
+	// WB waits for the installed line. 0: answer at the last beat.
+	parameter bit          EARLY_RMW = 1,
+	// A cachable load that misses in a fresh DC2 lookup (one part, not
+	// locked, not MOVE16, no older store to its line in WB) starts its line
+	// fill from E_IDLE, as a store's miss does (FAST_STMISS), instead of
+	// through E_S_ACT: the request reaches the BIU a clock sooner.  E_S_ACT's
+	// other cases (a fault, a serialized or inhibited read) do not qualify.
+	// 0: through E_S_ACT as before.
+	parameter bit          FAST_LDMISS = 0,
+	// A plain read of the no-side-effect window (PA_NS_*: the frame buffer)
+	// that DC2 hands the engine fresh goes from E_IDLE straight to E_BUS,
+	// E_S_START's copy and request set up as it is scheduled: the request
+	// reaches the BIU a clock sooner.  QuickDraw's VRAM reads are one bus
+	// transfer each; kit 2 has silicon at 5.2 clocks a read in all sizes,
+	// the core at 6 a read cache hit.  0: through E_S_START as before.
+	parameter bit          FAST_NSRD = 1,
+	// A MOVE16 source line that hits in a fresh DC2 lookup (cachable, not
+	// locked, cache on) goes from E_IDLE straight to E_S_RDW, E_S_START's
+	// copy and the stolen line read set up as it is scheduled, and E_S_RD2
+	// answers DC2 itself (E_S_NEXT's and E_S_DONE's work): 3 clocks less a
+	// MOVE16.  Not with an older store to the line in WB (hz: its write
+	// could land as the line is read) or a write to the set at this edge.
+	// Kit 2: silicon's MOVE16 costs 9.39 clocks to VRAM, the core's 15.
+	// 0: E_IDLE, E_S_START, E_S_RDW, E_S_RD2, E_S_NEXT, E_S_DONE as before.
+	parameter bit          FAST_M16RD = 1,
+	// The early MOVE16 store (m16_pre1) as its source read leaves DC2 right
+	// after its stolen line read: DC1's lookup is stale then (the steal had
+	// the ports), so the store would wait a clock for a fresh one.  It uses
+	// instead the last good lookup it made before the steal (m16s), kept
+	// while nothing could change it, and leaves DC1 at once: 1 clock less a
+	// MOVE16.  0: the store waits for a fresh lookup, as before.
+	parameter bit          FAST_M16ST = 1,
+	// A copyback store that misses in the set an answered access's fill is
+	// still filling (EARLY_LD, the victim's steps done) goes on to DC2
+	// instead of waiting in DC1 for the install: the install adds only the
+	// fill's line, so a miss of another line stays a miss, and its allocate
+	// starts from E_IDLE at the install (or after the read's victim push).
+	// A copy whose source and destination lie a multiple of 1 Kbyte apart
+	// met this wait on every line. A miss of the load's own line can
+	// advance at install. Hits wait as before. 0: every store waits.
+	parameter bit          SAME_SET_ST = 1,
+	// ... and that store's allocate is asked for at the fill's last TA,
+	// back to back (as PRE_PUSH's push), instead of from E_IDLE a clock
+	// after the install and then the BIU's request clock: 2 clocks less
+	// between the read fill and the allocate.  Only with no push waiting,
+	// nothing older than the store but loads, and the store's set the
+	// fill's (the valid bits read there, the install laid over them).
+	// E_IDLE takes the grant first.  0: the allocate starts from E_IDLE.
+	parameter bit          ALLOC_PRE = 1
 )
 (
 	input  logic        clk,
@@ -189,8 +353,9 @@ module ap68040_dmu
 	// a read that is split, [8] store posted, [9] store through the general
 	// path, [10] such a store that is split; and for the MMU and caches:
 	// [11] a table walk started, [12] a PFLUSH (any scope), [13] a
-	// CINV/CPUSH reaching the instruction cache, [14] a line pushed by CPUSH
-	output logic [14:0] dbg_perf
+	// CINV/CPUSH reaching the instruction cache, [14] a line pushed by CPUSH;
+	// [15] a load in DC2 waits for an older store to its bytes (fast_wait)
+	output logic [15:0] dbg_perf
 );
 
 localparam logic [2:0] MT_CINV = 3'd1, MT_CPUSH = 3'd2, MT_PFLUSH = 3'd3, MT_PTEST = 3'd4;
@@ -244,6 +409,9 @@ typedef struct packed {
 	logic        fast;     // DC2 can answer from the RAM output
 	logic        sfast;    // a load across a line whose first part hit:
 	                       // DC2's copy holds it, one lookup for the rest
+	logic        m16a;     // a MOVE16 store whose source read had nothing
+	                       // older in flight (see m16_pre)
+	logic        pre;      // ... whose bus write the engine started early
 } mrec_t;
 
 req_t  m1;
@@ -377,7 +545,22 @@ logic  [3:0] bo_got;               // a line read: the long words that arrived
 // The lookup set: AG's address (late: register read, address adders)
 // passes one LUT; the other choices are registers, merged beforehand.
 // Each way's RAMs get their own copy of that LUT (fanout 18, not 72).
-wire [CSB-1:0] la_alt = sn_rset ? sn_pa[CSH:4] : steal ? st_set : m1.a[CSH:4];
+// DC1's second lookup (DC1_SPLIT): m1_go2 is the first lookup's clock of a
+// load that will make one, m1_n the clocks of the second (the RAMs, the
+// valid bits and the stale tracking then look at the next set, m1_set1)
+logic        m1_go2;
+logic        m1_n, m1_nq;          // second lookup; ... past its first clock
+logic        sp_bad;               // something wrote or disturbed the first line since
+logic        sp_ok1;               // the first lookup was a usable hit
+logic        sp_dist;              // this clock disturbs the first capture
+xres_t       sp_x1;                // ... its result
+logic [31:0] sp_hi;                // ... its line's last long word, merges applied
+logic        m2_ph2;               // DC2's uop made the second lookup
+logic        m2_st2;               // ... a store, both its lines copyback hits: WB writes them
+wire [CSB-1:0] m1_set1 = CSB'(m1.a[CSH:4] + 1'd1);
+wire [CSB-1:0] m1_se   = m1_n ? m1_set1 : m1.a[CSH:4];
+wire [CSB-1:0] la_alt = sn_rset ? sn_pa[CSH:4] : steal ? st_set :
+                        (m1_go2 || m1_n) ? m1_set1 : m1.a[CSH:4];
 wire        la_ag    = adv_ag && !sn_rset && !steal;
 
 // tags: port A for lookups (DC1 or stolen), port B for engine reads/writes
@@ -388,6 +571,11 @@ logic [CTW-1:0] tq_a [4];
 // bypass's compare and multiplexer stay off DC1's hit
 logic [CTW-1:0] tq_r [4];
 logic        m1_stale;          // DC1's lookup is not to be used (below)
+// SAME_SET_ST: DC1's lookup is stale only because an early fill (victim
+// steps done) is to install in its set: good otherwise (m1_fso); the last
+// clock's such lookup was a usable copyback miss (ss_q) of the fill's
+// own line (ss_line) or another line (m2_ssm in DC2, still a miss).
+logic        m1_fso, ss_q, ss_line, m2_ssm;
 logic [CTW-1:0] tq_b [4];
 logic        tw_b;
 logic [CSB-1:0] tset_b;
@@ -497,9 +685,17 @@ always_ff @(posedge clk) begin
 	l = '0;
 	for (int j = 0; j < 4; j++) if (d1_mj[j]) l = l | pair(dq_rn[j], m1.a[3:2]);
 	dqc <= l;
-	mc_v[0] <= dwq && dwq_src == 2'd0 && dwq_set == m1.a[CSH:4] && d1_mj[dwq_way];
-	mc_v[1] <= dw && dw_src == 2'd0 && dw_set == m1.a[CSH:4] && d1_mj[dw_way];
-	mc_v[2] <= wfm && wfm_set == m1.a[CSH:4] && d1_mj[wfm_way];
+	mc_v[0] <= dwq && dwq_src == 2'd0 && dwq_set == m1_se && d1_mj[dwq_way];
+	mc_v[1] <= dw && dw_src == 2'd0 && dw_set == m1_se && d1_mj[dw_way];
+	mc_v[2] <= wfm && wfm_set == m1_se && d1_mj[wfm_way];
+	// the second lookup's first clock: dqc and the merges are still the
+	// first line's; keep its last long word (the operand starts there)
+	if (m1_n && !m1_nq) begin
+		logic [63:0] p1;
+		p1 = dqc;
+		for (int k = 0; k < 3; k++) if (mc_v[k]) p1 = mrg2(p1, 2'd3, mc_be[k], mc_w[k]);
+		sp_hi <= p1[63:32];
+	end
 	mc_be[0] <= dwq_be; mc_w[0] <= dwq_word;
 	mc_be[1] <= dw_be;  mc_w[1] <= dw_word;
 	mc_be[2] <= wfm_be; mc_w[2] <= wfm_word;
@@ -518,7 +714,9 @@ always_comb begin
 	dqc_m2 = dqc;
 	for (int k = 0; k < 3; k++) if (mc_v[k]) dqc_m2 = mrg2(dqc_m2, m2.r.a[3:2], mc_be[k], mc_w[k]);
 end
-assign dq2 = dq_new ? dqc_m2 : dqh2;
+// (a uop that made the second lookup: the first line's last long word, then
+// the next line's first -- dqc's second, long word 3's pair wraps to 0)
+assign dq2 = dq_new ? (m2_ph2 ? {sp_hi, dqc_m2[31:0]} : dqc_m2) : dqh2;
 
 //--------------------------------------------------------------------------
 // D-ATC
@@ -675,7 +873,6 @@ end
 // (the engine's state for the bench's profile: a parameterized module's
 // enum items are not reachable through the hierarchy in Verilator)
 wire sim_es_s  = (e_st == E_S_START);
-wire sim_es_w  = (e_st == E_W_START);
 wire sim_es_m  = (e_st == E_M_START);
 wire sim_es_tw = (e_st == E_TW_START);
 wire sim_es_i  = (e_st == E_IDLE);
@@ -712,7 +909,7 @@ always_comb begin
 end
 wire  [4:0] m1_end   = {1'b0, m1.a[3:0]} + {2'b00, nbytes(m1.msz)};
 wire        m1_split = (m1.msz != SZ_Q) && (m1_end > 5'd16);
-wire  [7:0] lsd_q    = lsd[m1.a[CSH:4]];
+wire  [7:0] lsd_q    = lsd[m1_se];
 wire        m1_sfast = ((m1.mem == M_LD) || (m1.mem == M_ST && x_dc1.cm == 2'b01)) &&
                        m1_split && x_dc1.ok && !x_dc1.flt && x_dc1.hit && !m1.pastc &&
                        !x_dc1.cm[1] && dc_en && (m1.ack == 2'd0) && !m1.lock;
@@ -728,21 +925,47 @@ wire        m1_fast  = (m1.mem == M_LD || m1.mem == M_RMW) && !m1.lock && !m1.pa
 //--------------------------------------------------------------------------
 // a store older than the DC2 load and not yet in the data RAM (EX, WB)
 wire  [27:0] m2_line = m2.x.pa[31:4];
-// (by the line within the page only, PA11-4: a store to the same offset of
-// another page is taken for the line too -- the load waits for it, or takes
-// the slow path; a smaller, shorter compare on DC2's hold)
+// (by PA19-4: a store to the same offset 1 Mbyte away is taken for the line
+// too -- the load waits for it, or takes the slow path; a shorter compare on
+// DC2's hold than the whole address.  It was PA11-4, the offset in the page:
+// a copy whose source and destination lie a multiple of 4 Kbytes apart then
+// had every load wait for the store before it, MOVE.L (A0),(A1) 4 clocks
+// for the manual's 1.)
 function automatic logic st_line(input mrec_t m, input logic [27:0] l);
 	st_line = m.r.v && (m.r.mem == M_ST || m.r.mem == M_RMW) &&
-	          (m.x.pa[11:4] == l[7:0] || (m.split && m.x1.pa[11:4] == l[7:0]));
+	          (m.x.pa[19:4] == l[15:0] || (m.split && m.x1.pa[19:4] == l[15:0]));
 endfunction
 wire hz = st_line(m3, m2_line) || st_line(m4, m2_line);
+// DC2's load is a plain read of the no-side-effect window (PA_NS_*), or a
+// MOVE16 source line there (it never hits): what E_S_ACT would send to the
+// bus a clock later, older stores (EX, WB) gone
+wire ns_rd = (PA_NS_MASK != 32'h0) && FAST_BUS && (m2.r.mem == M_LD) && !m2.split && !m2.sfast &&
+             m2.x.ok && !m2.x.flt && m2.x.cm[1] && !(m2.x.hit && dc_en) &&
+             !m2.r.lock && (m2.r.ack == 2'd0) && !m2.r.pastc &&
+             ((m2.x.pa & PA_NS_MASK) == PA_NS_MATCH) &&
+             !(m3.r.v && m3.r.mem != M_LD) && !(m4.r.v && m4.r.mem != M_LD);
+// FAST_M16RD: a MOVE16 source hit E_IDLE may send straight to E_S_RDW
+wire m16_hit = (m2.r.msz == SZ_Q) && (m2.r.mem == M_LD) && !m2.split && !m2.sfast &&
+               m2.x.ok && !m2.x.flt && m2.x.hit && !m2.x.cm[1] && !m2.r.lock && dc_en &&
+               !hz && !(dw && dw_set == m2.r.a[CSH:4]);
+// FAST_SSTART: a load E_S_START would only copy into E_S_ACT -- not a split
+// (its e_n and second part), not MOVE16 (its source-hit read), not the
+// PA_NS read (its own bus path), a lookup that is good (else E_S_XL), and
+// no line going into DC2's set at this edge (which spends the lookup).
+// Cachable and unlocked only: a serialized read waits in E_S_ACT for the
+// older instructions anyway, retrying through E_IDLE (and its perf strobe).
+wire ss_fast = (m2.r.mem == M_LD || (FAST_STDONE && m2.r.mem == M_ST) || (FAST_RMW && m2.r.mem == M_RMW)) && !m2.split && !m2.sfast && (m2.r.msz != SZ_Q) && !ns_rd && m2.x.ok &&
+               !m2.x.cm[1] && !m2.r.lock && (m2.r.ack == 2'd0) &&
+               !(dw && dw_src != 2'd0 && dw_set == m2.r.a[CSH:4] && !(m2_ssm && dw_src == 2'd1));
 // the fast load (never split) waits only for a store whose bytes it reads:
-// a plain store within one line is compared by bytes, anything else (RMW,
-// split, MOVE16) by the line
+// a plain store within one line is compared by bytes, anything else (a
+// locked RMW, split, MOVE16) by the line.  (An unlocked RMW writes in WB as
+// a store does, by the same byte mask: compared by the line, a load of the
+// bytes beside a counter just incremented waited 2 clocks.)
 wire [15:0] m2_bm = bmask(m2.r.a[3:0], nbytes(m2.r.msz));
 function automatic logic st_byte(input mrec_t m);
 	st_byte = st_line(m, m2_line) &&
-	          (m.r.mem == M_RMW || m.split || m.r.msz == SZ_Q ||
+	          ((m.r.mem == M_RMW && m.r.lock) || m.split || m.r.msz == SZ_Q ||
 	           (bmask(m.x.pa[3:0], nbytes(m.r.msz)) & m2_bm) != 16'd0);
 endfunction
 wire hzf = st_byte(m3) || st_byte(m4);
@@ -754,16 +977,27 @@ wire st_older = (m3.r.v && (m3.r.mem == M_ST || m3.r.mem == M_RMW)) ||
 // read the RAM makes the captured line stale: the engine reads it again
 
 // (a store that left WB is still being written this cycle: dw)
-wire fast_now = m2.r.v && m2.fast && !hzf && !(dw && !dwp && dw_set == m2.r.a[CSH:4]);
+// (a load that made DC1's second lookup: no store ahead of it to either
+// line, no write landing in either set -- its copy takes no merges, so it
+// does not wait for them: the engine's split job reads again)
+wire [CSB-1:0] m2_set1 = CSB'(m2.r.a[CSH:4] + 1'd1);
+wire sf2_blk = m2_ph2 && (hz || st_line(m3, m2_line + 28'd1) || st_line(m4, m2_line + 28'd1) ||
+                          (dw && (dw_set == m2.r.a[CSH:4] || dw_set == m2_set1)));
+wire fast_now = m2.r.v && m2.fast && !hzf && !(dw && !dwp && dw_set == m2.r.a[CSH:4]) && !sf2_blk;
 // (the operand from DC2's two long words: its bytes start at a[1:0] of the
 // first; a split load's bytes past the line are masked by its user)
 wire [31:0] fast_data = take({dq2, 64'd0}, {2'd0, m2.r.a[1:0]}, nbytes(m2.r.msz));
 
 // a store with its translation known needs nothing from DC2 unless it must
-// allocate (copyback miss), is split, or is a MOVE16 destination
-wire st_simple = m2.r.v && (m2.r.mem == M_ST) && m2.x.ok && !m2.x.flt && !m2.split &&
-                 (m2.r.msz != SZ_Q) &&
-                 !(dc_en && m2.x.cm == 2'b01 && !m2.x.hit && !m2.r.noalloc && !m2.r.lock);
+// allocate (copyback miss), is split, or is a MOVE16 destination that hits
+// (the engine invalidates that line; a MOVE16 store that misses, or with
+// the data cache off, has nothing to do there -- E_S_ACT would trust this
+// same lookup -- and a frame buffer destination never hits).  A MOVE16
+// store allocates nothing, copyback or not
+wire st_simple = m2.r.v && (m2.r.mem == M_ST) && m2.x.ok && !m2.x.flt && (!m2.split || m2_st2) &&
+                 (m2.r.msz != SZ_Q || !m2.x.hit || !dc_en) &&
+                 !(dc_en && m2.x.cm == 2'b01 && !m2.x.hit && !m2.r.noalloc && !m2.r.lock &&
+                   m2.r.msz != SZ_Q);
 
 //--------------------------------------------------------------------------
 // engine
@@ -795,6 +1029,26 @@ logic  [2:0] e_n;                 // bytes in the current part
 logic [31:0] e_acc;               // load: assembled operand; store: left aligned data
 logic        e_fromline;          // the operand comes from bo_line (inhibited fill)
 logic        e_fillhit;           // ... from the line a load's own fill just installed
+logic        e_early;             // EARLY_LD: the fill's load was answered at its beat
+logic  [1:0] e_ig;                // ... and the clocks after its install settle (below)
+logic        e_est;               // EARLY_ST: ... and it was a store's fill
+logic        e_estd;              // ... whose bytes WB has merged into bo_line
+logic [15:0] bo_sm;               // ... those bytes (bmask order), kept from beats
+// EARLY_LD: DC1 lookups go on while an answered load's fill finishes; one
+// that reads the fill's set -- its own, or the next for an operand that
+// crosses a line -- waits until the install's tag and data writes have
+// landed (the clock after it, e_ig), then hits on the fast path as before
+wire         e_fset = e_early || e_ig != 2'd0;
+// LB_LD: the line being filled after its load's early answer, by that
+// load's logical line and privilege (a plain data access): a later load of
+// the same logical line in the same space is in the same page, so it has
+// the same translation and cache mode, whatever DC1's lookup saw
+logic [27:0] lb_va;
+logic        lb_s, lb_ok;
+// LB_BEAT: the clock after an answered load's fill installed its line; the
+// line is still whole in bo_line (no bus job has started since)
+logic        lb_post;
+logic  [2:0] lb_fc;
 logic        e_kill;              // the DC2 job's uop was discarded
 logic        sp_job;              // the DC2 job is a fast split read
 logic        sp_dw;               // a write to the next set while its
@@ -815,10 +1069,33 @@ typedef struct packed {
 	logic  [1:0] tln;
 } bop_t;
 bop_t        bo;
-// a plain operand transfer on the bus (a noncachable read): the engine
-// touches neither the cache nor its read ports
-wire  e_busq  = (e_st == E_BUS || e_st == E_BUS_W) && !bo.line && !steal &&
-                (e_ret == E_S_BUSD);
+// the store job E_IDLE sent straight to the bus (FAST_BUS: a miss or
+// the cache off) has no line to update or push
+logic        e_wq;
+// ... set up as the store left EX (ex_wq): in its first E_BUS clock, the
+// store's first WB clock, its data comes from st_data, not bo_wd
+logic        e_exw;
+// a plain operand transfer on the bus (a noncachable read, or such a
+// store): the engine touches neither the cache nor its read ports
+// (A line write of mv_line, the MOVE16 store E_IDLE or m16_pre sent
+// straight to the bus, touches neither either: its data is in bo_line.)
+wire  e_busq  = (e_st == E_BUS || e_st == E_BUS_W) && !steal &&
+                ((!bo.line && (e_ret == E_S_BUSD || (e_ret == E_W_DONE && e_wq))) ||
+                 (bo.line && !bo.rd && e_ret == E_W_DONE && e_wq) ||
+                 // (EARLY_LD: a load's fill after its answer, the victim's
+                 // steps done: the line is installed only after E_BUS_W)
+                 (e_st == E_BUS_W && bo.line && bo.rd && e_ret == E_FILL_INS && e_early && fv == 2'd0));
+// An early MOVE16 store (m16_pre): the engine runs its line write from
+// DC2 and keeps the outcome for WB
+logic        e_pre;               // the engine's job is that write
+logic        pre_done;            // it ended (until its uop leaves WB)
+logic        pre_err;             // ... with a bus error
+logic        m16_alone;           // a MOVE16 read left DC2 alone (m16a for
+                                  // the next memory uop into DC2)
+// FAST_M16ST: DC1's last good lookup of its uop (m16s_x), kept while no
+// tag, valid bit, line or ATC entry could change under it (m16s_v)
+logic        m16s_v;
+xres_t       m16s_x;
 // engine states that write no data, tag or valid bit: the RAM outputs a
 // lookup captured stay good (a fast split read; the RAM re-reads the held
 // DC1 set after its stolen read, steal_q)
@@ -826,6 +1103,13 @@ wire  e_quiet = (e_st == E_IDLE) || (e_st == E_S_START) || (e_st == E_SP_W) ||
                 (e_st == E_SP_2) || (e_st == E_SP_3) || (e_st == E_S_DONE && sp_job) ||
                 e_busq;
 wire  e_idleq = (e_st == E_IDLE) || e_busq;
+// DC1's second lookup, this clock: the first line written (not merged into
+// what was kept), or the caches not left alone
+// (a store keeps no data from its first lookup: only the caches' own
+// activity disturbs it, not a write of the line's bytes)
+assign sp_dist = (m1.mem != M_ST && ((dw && !dwp && dw_set == m1.a[CSH:4]) ||
+                                     (wfm && wfm_set == m1.a[CSH:4]))) ||
+                 !e_idleq || sn_frz || steal || steal_q;
 logic [31:0] bo_wd;               // write data (left aligned)
 logic [127:0] bo_line;            // line write data / line read result
 logic        bo_err;
@@ -844,6 +1128,9 @@ logic [CSB-1:0] f_set;
 // one and not the other are given the other's set)
 always_comb ld_ra = lv_ra;
 logic  [1:0] f_way;
+// a load's fill requested from E_S_ACT: its victim steps (E_FILL, E_FILLW,
+// E_FILL_W's) run while the line is on the bus; 0 when done
+logic  [1:0] fv;
 logic [CTW-1:0] f_tag;
 logic        pv_v;                // push buffer holds a dirty line
 logic [127:0] pv_line;
@@ -909,13 +1196,20 @@ function automatic logic [1:0] victim(input logic [3:0] valid, input logic [1:0]
 	victim = v;
 endfunction
 
-// a line targeted by a store still in EX/WB is never evicted
+// a line targeted by a store still in EX/WB is never evicted -- either line
+// of a store across two: WB's two-part fast store (wb_fs) writes the second
+// (x1) a clock after the first (wfs_p1), as a fill started in E_IDLE beside
+// it reads its victim (that write would land in the line being replaced,
+// and the push buffer would take the line without it)
+function automatic logic st_holds1(input logic [CSB-1:0] set, input logic [1:0] way,
+                                   input mrec_t a);
+	st_holds1 = a.r.v && (a.r.mem == M_ST || a.r.mem == M_RMW) &&
+	            ((a.x.hit && a.x.pa[CSH:4] == set && a.x.way == way) ||
+	             (a.split && a.x1.hit && a.x1.pa[CSH:4] == set && a.x1.way == way));
+endfunction
 function automatic logic store_holds(input logic [CSB-1:0] set, input logic [1:0] way,
                                      input mrec_t a, input mrec_t b);
-	store_holds = (a.r.v && (a.r.mem == M_ST || a.r.mem == M_RMW) && a.x.hit &&
-	               a.x.pa[CSH:4] == set && a.x.way == way) ||
-	              (b.r.v && (b.r.mem == M_ST || b.r.mem == M_RMW) && b.x.hit &&
-	               b.x.pa[CSH:4] == set && b.x.way == way);
+	store_holds = st_holds1(set, way, a) || st_holds1(set, way, b);
 endfunction
 
 // SSW of an access error (MC68040UM figure 8-6): ATC (an ATC fault, clear
@@ -939,12 +1233,32 @@ endfunction
 // WB fast store: a copyback store that hit, within one line
 //--------------------------------------------------------------------------
 wire wb_st   = m4.r.v && st_v && (m4.r.mem == M_ST || m4.r.mem == M_RMW);
+// A write-through store that hit, within one line (FAST_BUS): its bus write
+// is the plain one a miss makes (ex_wq, or E_IDLE's FAST_BUS branch), and
+// its bytes go into the data RAM through the fast store's port in the first
+// WB clock in which the engine leaves that port alone -- E_IDLE, or that bus
+// write itself -- merged into DC2's copy like the fast store's (wfm).  A load of
+// those bytes behind it then stays on the fast path; through E_W_PART the
+// engine's job spoiled the load's copy (m2.fast), and the load took a slow
+// job of its own after the store, 16 clocks a load/ADDQ/store loop where a
+// real LC 475 takes 9.  MC68040UM 4.4.1: a write-through hit updates the
+// line and writes the bus.
+logic wt_done;                    // ... its RAM write made (until WB moves)
+wire wb_wt = FAST_BUS && wb_st && !m4.split && m4.x.ok && !m4.x.flt && m4.x.hit &&
+             m4.x.cm == 2'b00 && dc_en && !m4.r.lock && (m4.r.msz != SZ_Q) &&
+             !wt_done && !e_wst_done &&
+             ((e_st == E_IDLE) ||
+              ((e_st == E_BUS || e_st == E_BUS_W) && e_wq && !bo.line && e_ret == E_W_DONE));
+always_ff @(posedge clk)
+	if (!nreset || adv_wb) wt_done <= 1'b0;
+	else if (wb_wt && !sn_frz) wt_done <= 1'b1;
+
 wire wb_fast = wb_st && !m4.split && m4.x.ok && !m4.x.flt && m4.x.hit &&
                m4.x.cm == 2'b01 && dc_en && !m4.r.lock && (m4.r.msz != SZ_Q) &&
                (e_st == E_IDLE) && !e_wst_done;
 wire  [31:0] wbf_word = lanes32(lalign(st_data, m4.r.msz), m4.r.a[1:0]);
 wire  [15:0] wbf_be   = bmask(m4.r.a[3:0], nbytes(m4.r.msz));
-assign wfm      = wb_fast && !sn_frz;
+assign wfm      = (wb_fast || wb_wt) && !sn_frz;
 assign wfm_set  = m4.x.pa[CSH:4];
 assign wfm_way  = m4.x.way;
 assign wfm_be   = wbf_be;
@@ -961,14 +1275,104 @@ wire  [31:0] wfs_acc = lalign(st_data, m4.r.msz);
 
 // a fast load behind an older store to its line waits for it (merged into
 // its copy) instead of taking the engine
-wire fast_wait = m2.r.v && m2.fast && (hzf || (dw && !dwp && dw_set == m2.r.a[CSH:4]));
+wire fast_wait = m2.r.v && m2.fast && !m2_ph2 && (hzf || (dw && !dwp && dw_set == m2.r.a[CSH:4]));
 // (not while an older store is in EX: it reaches WB, which has the engine
 // first, before DC2's job -- the bus sees a store before a younger load's
 // access, whatever the timing)
 wire ex_st    = m3.r.v && (m3.r.mem != M_LD);
+// LB_BEAT: a load of that line whose lookup was spent (it passed DC1 on
+// lb_adv1 and reached DC2 as the fill ended, too late for the buffer's answer
+// in E_BUS_W) is answered from bo_line in the clock after the install,
+// instead of a job that looks the line up again (E_S_XL, 9 clocks more).
+// Not with an older store in EX or WB (WB writes the cache, not bo_line).
+wire lb_post_ans = LB_BEAT && lb_post && lb_ok && (e_st == E_IDLE) && !sn_frz &&
+                   m2.r.v && !m2.x.ok && m2.r.mem == M_LD && m2.r.msz != SZ_Q && !m2.split && !m2_ph2 &&
+                   !e_job && !e_dc2_done && !kill_now &&
+                   m2.r.fc == lb_fc && m2.r.ack == 2'd0 && !m2.r.lock && !m2.r.pastc &&
+                   m2.r.smode == lb_s && m2.r.a[31:4] == lb_va &&
+                   !(m3.r.v && m3.r.mem != M_LD) && !(m4.r.v && m4.r.mem != M_LD);
 wire dc2_slow = m2.r.v && !fast_now && !fast_wait && !(st_simple && !e_job) && !e_dc2_done && !e_job &&
-                !ex_st;
-wire wb_slow  = wb_st && !wb_fast && !wb_fs && !wfs_p1 && !e_wst_done;
+                !ex_st && !lb_post_ans;
+wire wb_slow  = wb_st && !wb_fast && !wb_fs && !wfs_p1 && !e_wst_done && !m4.pre &&
+                !(e_est && e_early);   // (EARLY_ST: wb_lbm, or wb_fast after the install)
+// A store leaving EX whose WB job would be E_IDLE's plain bus write (a
+// miss or the cache off, one part, not locked, not MOVE16): its job is
+// set up as it leaves, so the clock it enters WB is E_BUS's request
+// clock, one clock sooner.  Its data is st_data, valid in WB only: the
+// BIU samples a single write's data with the request (b_wdata takes
+// st_data in that clock, bo_wd takes it for the pieces after).  Whether
+// the store reaches WB is not decided here: E_BUS asks only with the
+// store in WB and st_v (no exception, not suppressed); otherwise -- an
+// exception, a kill as it moved -- the job is dropped (e_exw) before it
+// asked.  A store in WB with st_v is not discarded (an interrupt or
+// trace waits for WB to commit), as for the job E_IDLE starts in WB.
+// No DC2 job races it: none starts while a store is in EX (ex_st), and
+// the engine is idle.
+wire ex_wq    = FAST_BUS && m3.r.v && (m3.r.mem == M_ST || m3.r.mem == M_RMW) &&
+                !m3.pre && !m3.split && !m3.r.lock && (m3.r.msz != SZ_Q) &&
+                !(m3.x.hit && dc_en && m3.x.cm != 2'b00);
+wire exw_ok   = m4.r.v && st_v;          // the store arrived, valid
+wire [31:0] bo_wdx = e_exw ? lalign(st_data, m4.r.msz) : bo_wd;
+// synthesis translate_off
+// (the bench's profile: a WB store job starts)
+wire sim_es_w = (e_st == E_IDLE) && !sn_frz && !wfs_p1 && !(mt_v && !mt_done) &&
+                (wb_slow || (ex_wq && adv_ex));
+// synthesis translate_on
+// An early MOVE16 store: a MOVE16's store half to the side-effect-free
+// frame buffer window (PA_NS), or to cachable memory that the data cache
+// does not hold, starts its line write while still in DC2, rather than
+// from WB, which it would reach 2-3 clocks later (a cachable miss also
+// skips E_S_START's empty job: a MOVE16 store allocates nothing).  The
+// cache cannot take that line before the write ends: nothing older is in
+// flight, and a newer access to it misses and waits for the engine.
+// Allowed only when its own source read left DC2 with nothing older in EX
+// or WB and without a fault (m16a): then nothing can discard the store -- the
+// read cannot fault any more, a MOVE16 uop neither serializes nor
+// redirects, and an interrupt or trace waits for the instruction's end.
+// Its data is mv_line, which that read filled.  WB takes the outcome
+// from pre_done/pre_err (wb_pre), a bus error included.
+wire m16_pre = (PA_NS_MASK != 32'h0) && FAST_BUS && m2.r.v && m2.m16a && !m2.pre &&
+               (m2.r.mem == M_ST) && (m2.r.msz == SZ_Q) && !m2.split &&
+               m2.x.ok && !m2.x.flt && !(m2.x.hit && dc_en) &&
+               (!m2.x.cm[1] || ((m2.x.pa & PA_NS_MASK) == PA_NS_MATCH)) &&
+               !m2.r.lock && (m2.r.ack == 2'd0) && !e_pre && !pre_done;
+wire wb_pre  = wb_st && m4.pre && pre_done && !e_wst_done;
+// a MOVE16 source read leaving DC2 answered, without a fault, with
+// nothing older in EX or WB (the next memory uop is its store half)
+wire m16_ld_out = adv_dc2 && m2.r.v && (m2.r.mem == M_LD) && (m2.r.msz == SZ_Q) &&
+                  e_dc2_done && !e_flt && !dm_older && !kill_now;
+// ... the same decided a clock sooner, as the store moves from DC1 into
+// DC2 with its lookup (x_dc1) good: what m16_pre would see there
+wire m16_pre1 = (PA_NS_MASK != 32'h0) && FAST_BUS && adv_dc1 && m1.v && !m1_stale &&
+                (m16_alone || m16_ld_out) &&
+                (m1.mem == M_ST) && (m1.msz == SZ_Q) &&
+                x_dc1.ok && !x_dc1.flt && !(x_dc1.hit && dc_en) &&
+                (!x_dc1.cm[1] || ((x_dc1.pa & PA_NS_MASK) == PA_NS_MATCH)) &&
+                !m1.lock && (m1.ack == 2'd0) && !e_pre && !pre_done;
+// FAST_M16ST: the same with DC1's lookup stale only because the source
+// read's steal just ended (steal_q), from the kept lookup (m16s_x).  It
+// lets DC1 go (dm_hold1) without adv_dc2: should the source read not
+// leave DC2, stall_dc2 holds DC1 anyway, so m16_pre2 (with adv_dc1) has
+// m16_ld_out
+wire m16s_ok = FAST_M16ST && (PA_NS_MASK != 32'h0) && FAST_BUS && m16s_v && m1.v &&
+               (m1.mem == M_ST) && (m1.msz == SZ_Q) && !m1.lock && (m1.ack == 2'd0) &&
+               m16s_x.ok && !m16s_x.flt && !(m16s_x.hit && dc_en) &&
+               (!m16s_x.cm[1] || ((m16s_x.pa & PA_NS_MASK) == PA_NS_MATCH)) &&
+               (e_st == E_IDLE) && !steal && !sn_frz && !sn_rset &&
+               m2.r.v && (m2.r.mem == M_LD) && (m2.r.msz == SZ_Q) &&
+               e_dc2_done && !e_flt && !dm_older && !kill_now &&
+               !e_pre && !pre_done;
+wire m16_pre2 = m16s_ok && adv_dc1;
+always_ff @(posedge clk)
+	if (!nreset || !FAST_M16ST) m16s_v <= 1'b0;
+	else if (adv_ag || adv_dc1 || kill_now || !m1.v ||
+	         tw_b || atc_wr || (dw && dw_src != 2'd0) || sn_frz || sn_rset ||
+	         !(e_st == E_IDLE || e_st == E_S_RDW || e_st == E_S_RD2 || e_busq))
+		m16s_v <= 1'b0;   // a new uop, or a lookup that may have changed
+	else if (!m1_stale && !steal && !steal_q) begin
+		m16s_v <= 1'b1;   // DC1's lookup this clock is good
+		m16s_x <= x_dc1;
+	end
 // A second slot's load is answered by the fast path or not at all: what
 // would take the engine -- a miss, a noncachable or split access, a table
 // search, a fault -- ends it with a fault at once, which the back end
@@ -979,10 +1383,18 @@ always_ff @(posedge clk)
 	if (!nreset || adv_dc2 || kill_now) s1_rep <= 1'b0;
 	else if (dm_s1 && dc2_slow) s1_rep <= 1'b1;
 
+// EARLY_ST: the store answered at its fill's first beat, in WB while the
+// fill goes on: its bytes go into bo_line (the way it was answered with is
+// the fill's, the line not installed yet)
+wire wb_lbm = EARLY_ST && wb_st && m4.r.mem == M_ST && e_est && e_early && (e_st == E_BUS_W) && !sn_frz &&
+              !m4.split && m4.x.ok && !m4.x.flt && m4.x.hit && m4.x.cm == 2'b01 &&
+              !m4.r.lock && (m4.r.msz != SZ_Q) && !e_wst_done && !bo_err &&
+              m4.x.pa[CSH:4] == f_set && m4.x.way == f_way;
 // store ready: the fast store answers in its own WB cycle (the engine's
 // stores through the registered pulse)
 logic st_rdy_r, st_fault_r;
-assign st_rdy   = st_rdy_r || (wb_fast && !sn_frz) || (wfs_p1 && m4.x1.hit && !sn_frz);
+assign st_rdy   = st_rdy_r || (wb_fast && !sn_frz) || (wfs_p1 && m4.x1.hit && !sn_frz) ||
+                  (wb_pre && !pre_err) || wb_lbm;
 assign st_fault = st_rdy_r && st_fault_r;
 
 // a failed line fill: the long words of the line the access needs (this
@@ -990,19 +1402,99 @@ assign st_fault = st_rdy_r && st_fault_r;
 // from them; a store needs none from memory, only that the fill started
 wire  [3:0] fill_last  = {1'b0, e_va[3:0]} + {1'b0, e_n} - 4'd1;
 wire  [3:0] fill_need  = ((4'b1111 << e_va[3:2]) & (4'b1111 >> (2'd3 - fill_last[3:2])));
+// EARLY_LD: this clock's beat completes a load's bytes (in E_BUS_W, its
+// own fill, not split, cachable so far, the victim's steps done -- or, with
+// FAST_ANS, in their last clock: that step reads only what the stolen read
+// already registered (dq_w, the valid and dirty copies at f_set) and writes
+// the way's valid bit, so the read ports go back at its edge as well, and
+// f_way was settled by the first step)
+wire ea_rmw = EARLY_RMW && FAST_RMW && m2.r.mem == M_RMW && !m2.r.lock && e_x.cm == 2'b01 &&
+              m2.r.msz == SZ_L && e_va[1:0] == 2'b00 && b_rbeat == bo_pa[3:2];
+wire ea_now = EARLY_LD && b_rvalid && bo.line && bo.rd && e_ret == E_FILL_INS && !e_early && !e_kill &&
+              m2.r.v && (m2.r.mem == M_LD || ea_rmw) && m2.r.msz != SZ_Q && e_sret == E_S_XL && !m2.split &&
+              (fv == 2'd0 || (FAST_ANS && fv == 2'd3 && !sn_frz)) &&
+              !bo_err && !bo_tci && !b_rtci && !(pbe_r && pv_for == 2'd0) &&
+              ((fill_need & ~(bo_got | (4'b0001 << b_rbeat))) == 4'd0);
+// FAST_ANS: ... with all its bytes in this beat (no earlier beat to merge),
+// the engine not frozen: DC2 takes the operand from the bus now
+wire ans_now = FAST_ANS && ea_now && (e_st == E_BUS_W) && !sn_frz &&
+               (fill_need == (4'b0001 << b_rbeat));
+wire [31:0] ans_op = take({b_rdata, 96'd0}, {2'b00, e_va[1:0]}, e_n);
+// EARLY_ST: this clock's beat is the first of a store's own fill (the one
+// the store's address is in, which it needs none of: it takes only the
+// line), on the conditions FAST_STDONE answers it on at the last beat.
+// ALLOC_PRE: also in the clock of the victim's last step (fv 3, not
+// frozen): the victim goes into the push buffer, its way invalid, at the
+// edge the store is answered (a hit in that way), as when the steps end a
+// clock sooner; the early allocate's steps start in E_IDLE, its TS clock.
+wire est_now = EARLY_ST && FAST_STDONE && FAST_STMISS && (e_st == E_BUS_W) &&
+               b_rvalid && bo.line && bo.rd && e_ret == E_FILL_INS && !e_early && !e_kill &&
+               m2.r.v && m2.r.mem == M_ST && m2.r.msz != SZ_Q && !m2.r.lock &&
+               e_sret == E_S_XL && !m2.split &&
+               (fv == 2'd0 || (ALLOC_PRE && fv == 2'd3 && !sn_frz)) &&
+               !bo_err && !bo_tci && !b_rtci && !(pbe_r && pv_for == 2'd0) &&
+               b_rbeat == bo_pa[3:2];
+// FAST_ANS: ... DC2 released in that clock, as a load's beat does (ans_now)
+wire est_ans = FAST_ANS && est_now && !sn_frz;
 wire        fill_late_ok = (m2.r.mem == M_ST) ? (bo_got != 4'd0)
                                               : ((fill_need & ~bo_got) == 4'd0);
+// LB_LD: the long words DC2's load needs (one line: not split)
+wire  [3:0] lb_last = m2.r.a[3:0] + {1'b0, nbytes(m2.r.msz)} - 4'd1;
+// LB_BEAT: ... and from the beat arriving this clock: the line's last beat
+// (its TA ends the fill, the engine installing the line and going idle)
+// otherwise never answers, and a load needing it took the engine's full
+// lookup again (E_S_XL) after the install.  A 4-byte scan after a miss
+// needs the last beat at its third load.  0: collected beats only.
+wire  [3:0] lb_beat = (LB_BEAT && b_rvalid && bo.line && bo.rd) ? (4'b0001 << b_rbeat) : 4'd0;
+wire  [3:0] lb_need = ((4'b1111 << m2.r.a[3:2]) & (4'b1111 >> (2'd3 - lb_last[3:2])));
 
 //--------------------------------------------------------------------------
 // BIU request from the engine's bus step
 //--------------------------------------------------------------------------
 logic e_breq;
+// PRE_PUSH: the push of the victim in the push buffer, asked for from
+// registers only.  pp_pre while an early fill is on the bus (its last TA
+// goes to E_IDLE: the EARLY_LD install below), pp_idle in E_IDLE, both
+// exactly where E_IDLE's FAST_PUSH branch will take (or takes) the push.
+// wfs_p1 cannot rise at pp_pre's edge (wb_fs needs E_IDLE), nor e_exw
+// (set in E_IDLE).  Not a locked push: the BIU starts no B2B with one.
+wire pp_ok   = PRE_PUSH && FAST_PUSH && pv_v && !pv_lock && !e_exw && !bo_cancel &&
+               !sn_frz && !wfs_p1;
+wire pp_pre  = pp_ok && (e_st == E_BUS_W) && bo_ingnt && bo.line && bo.rd &&
+               (e_ret == E_FILL_INS) && e_early && (fv == 2'd0) && !bo_err && !bo_tci;
+wire pp_idle = pp_ok && (e_st == E_IDLE);
+wire pp_req  = pp_pre || pp_idle;
+// ALLOC_PRE: a SAME_SET_ST store's allocate, asked for from registers
+// only while the early fill whose set it misses in is on the bus (its last
+// TA goes to E_IDLE through the EARLY_LD install), where E_IDLE takes it
+// (ap_take) before anything else.  With no push (pv_v) and nothing older
+// than the store but loads in EX and WB (m3 and m4 can become only each
+// other or a bubble while DC2 holds the store), no other E_IDLE branch
+// comes before the store's: wb_slow, ex_wq, mt_v and the MOVE16 stores
+// cannot rise at that edge, nor e_exw or wfs_p1 (set in E_IDLE).  A kill
+// at that edge or in E_IDLE does not drop the granted fill: the job runs
+// killed (e_kill), as one killed on the bus does.  ap_tln: the way E_IDLE
+// will choose, from the set's valid bits with the install laid over them
+// (registered; the bits do not change while the fill is on the bus).
+logic       ap_q;                  // ap_pre was asked for last clock
+logic [1:0] ap_tln;
+wire ap_pre  = ALLOC_PRE && SAME_SET_ST && FAST_SSTART && FAST_STMISS && FAST_STDONE &&
+               (e_st == E_BUS_W) && bo_ingnt && bo.line && bo.rd &&
+               (e_ret == E_FILL_INS) && e_early && (fv == 2'd0) && !bo_err && !bo_tci &&
+               !pv_v && !e_exw && !bo_cancel && !sn_frz && !wfs_p1 && !mt_v &&
+               m2.r.v && m2_ssm && (m2.r.mem == M_ST) && m2.x.ok && !e_job && !e_dc2_done &&
+               dc_en && (m2.r.a[CSH:4] == f_set) &&
+               !(m3.r.v && m3.r.mem != M_LD) && !(m4.r.v && m4.r.mem != M_LD);
+wire ap_take = ap_q && b_gnt && (e_st == E_IDLE) && !sn_frz;
 logic [5:0] pe_vram;               // perf strobes, dbg_perf[10:5]
 logic [3:0] pe_mmu;                 // perf strobes, dbg_perf[14:11]
 always_comb begin
-	// Scalar request fields are registered before E_BUS; hold until grant.
-	b_req  = e_breq || ((e_st == E_BUS) && !sn_frz && !bo_cancel &&
-	                    !bo.line && !bo.lock && bo.ack == 2'd0 && bo.tt == TT_NORMAL);
+	// Request fields are registered before E_BUS; hold until grant.  A line
+	// transfer (a MOVE16's, a fill) asks in E_BUS too, its bo_line loaded
+	// with the rest; a push waits for e_breq (a snoop may cancel it there)
+	b_req  = e_breq || ((e_st == E_BUS) && !sn_frz && !bo_cancel && (!e_exw || exw_ok) &&
+	                    !(bo.line && bo.tm == TM_PUSH) && !bo.lock && bo.ack == 2'd0 &&
+	                    (bo.tt == TT_NORMAL || bo.tt == TT_MOVE16));
 	b_breq = '0;
 	// acknowledge cycles (TT=3): IACK at $FFFFFFFF, a byte, TM = the level
 	// (7.5.1); the breakpoint acknowledge a byte read at 0, TM = 0 (7.5.2)
@@ -1017,17 +1509,67 @@ always_comb begin
 	b_breq.lock  = bo.lock;
 	b_breq.locke = bo.locke && !bo.rd && (bo.line || bo_left == bo_np);
 	b_wdata      = bo.line ? bo_line :
-	               {96'd0, (bo_np == 3'd1) ? {4{bo_wd[31:24]}} :
-	                       (bo_np == 3'd2) ? {2{bo_wd[31:16]}} : bo_wd};
+	               {96'd0, (bo_np == 3'd1) ? {4{bo_wdx[31:24]}} :
+	                       (bo_np == 3'd2) ? {2{bo_wdx[31:16]}} : bo_wdx};
+	// PRE_PUSH: the push as E_IDLE's FAST_PUSH branch sets it up, from the
+	// push buffer (the fill on the bus is latched in the BIU and, a read,
+	// takes no data; E_IDLE copies pv_line to bo_line for the later beats)
+	if (pp_req) begin
+		b_req        = 1'b1;
+		b_breq       = '0;
+		b_breq.addr  = {pv_lpa, 4'd0};
+		b_breq.siz   = SIZ_LINE;
+		b_breq.rd    = 1'b0;
+		b_breq.tt    = TT_NORMAL;
+		b_breq.tm    = TM_PUSH;
+		b_breq.tln   = pv_tln;
+		b_wdata      = pv_line;
+	end
+	// ALLOC_PRE: the allocate as start_fill sets it up (a read: no data)
+	if (ap_pre) begin
+		b_req        = 1'b1;
+		b_breq       = '0;
+		b_breq.addr  = {m2.x.pa[31:CSH+1], m2.r.a[CSH:4], m2.r.a[3:2], 2'b00};
+		b_breq.siz   = SIZ_LINE;
+		b_breq.rd    = 1'b1;
+		b_breq.tt    = TT_NORMAL;
+		b_breq.tm    = m2.r.smode ? TM_SDATA : TM_UDATA;
+		b_breq.tln   = ap_tln;
+		b_breq.upa   = m2.x.upa;
+	end
 end
 
 // (a stale lookup waits the clock its set is read again, rather than
 // sending its uop to the engine's general path: after a miss the loads
 // behind it would otherwise each take that path, every one keeping the
 // engine busy for the next)
-assign dm_hold1 = sn_frz || steal || steal_q || (m1.v && m1_stale) ||
+assign m1_go2 = DC1_SPLIT && m1.v && (m1.mem == M_LD || m1.mem == M_ST) && m1_split && !m1.lock && !m1.pastc &&
+                (m1.ack == 2'd0) && (m1.a[CSH:4] != '1) && dc_en && !m1_n &&
+                !m1_stale && !steal && !steal_q && !sn_frz && e_idleq;
+// LB_LD: a load of the line being filled goes on to DC2 although its
+// lookup is stale (the install is still to come): DC2 answers it from the
+// line buffer.  Its lookup is marked spent there (x.ok 0), so should the
+// buffer not answer it, its engine job looks again (E_S_XL) after the
+// install, as for a lookup an install overtook.
+wire lb_adv1 = LB_LD && e_early && lb_ok && m1.v && m1.mem == M_LD && m1.msz != SZ_Q && !m1_split &&
+               m1.fc == lb_fc && m1.ack == 2'd0 && !m1.lock && !m1.pastc &&
+               m1.smode == lb_s && m1.a[31:4] == lb_va;
+// FREE_DC1: DC1 holds only a memory access; an instruction with none (m1.v
+// clear) has no lookup to make or keep and goes on to DC2 whatever the
+// engine is doing.  0: any instruction waits for the engine.
+wire   dm_h1e   = sn_frz || steal || steal_q ||
                   (e_st != E_IDLE && e_st != E_W_START &&
                    e_st != E_W_PART && e_st != E_W_DONE && !e_busq);
+// SAME_SET_ST: a store whose lookup is stale only for an early fill's set
+// and was a copyback miss of another line goes on to DC2 (both flags
+// registered; not in the clock after an install, e_ig, whose valid bits
+// are new and tags old)
+wire ss_rel = SAME_SET_ST && ss_q && !ss_line && m1_fso && (e_ig == 2'd0);
+// A store to the load's own line can use the installing way before
+// the tag RAM reads it back. A failed fill leaves lb_post clear.
+wire ss_install = SAME_SET_ST && ss_q && ss_line && m1_fso && lb_post && dw && tw_b;
+assign dm_hold1 = m1_go2 || (m1.v && m1_stale && !lb_adv1 && !m16s_ok && !ss_rel && !ss_install) ||
+                  ((m1.v || !FREE_DC1) && dm_h1e && !m16s_ok);
 
 // the table walk's descriptor line in the cache: the hit and its way, from
 // the tags and valid bits read at the walk's set (tw_busy: the valid copy
@@ -1063,6 +1605,32 @@ wire  [3:0]  etk_o    = etk_sp ? 4'd0 : e_va[3:0];
 wire  [2:0]  etk_n    = etk_sp ? 3'(nbytes(m2.r.msz) - sp_n0) : e_n;
 wire [31:0]  etk      = take(etk_line, etk_o, etk_n);
 
+// Collect the line in bo_line while fv selects and saves the victim.
+task automatic start_fill(input xres_t x, input logic [31:0] va);
+	fv       <= 2'd1;
+	bo.line  <= 1'b1;
+	bo.rd    <= 1'b1;
+	bo.tt    <= TT_NORMAL;
+	bo.tm    <= m2.r.smode ? TM_SDATA : TM_UDATA;
+	bo.upa   <= x.upa;
+	bo.ci    <= 1'b0;
+	bo.lock  <= 1'b0;
+	bo.locke <= 1'b0;
+	bo.ack   <= 2'd0;
+	bo.tln   <= victim(lve_q, rrc);
+	bo_pa    <= {x.pa[31:CSH+1], va[CSH:4], va[3:2], 2'b00};
+	bo_left  <= 3'd4;
+	bo_err   <= 1'b0;
+	bo_got   <= 4'd0;
+	bo_tci   <= 1'b0;
+	bo_avec  <= 1'b0;
+	bo_rd    <= '0;
+	bo_ingnt <= 1'b0;
+	e_ret    <= E_FILL_INS;
+	e_breq   <= 1'b1;
+	e_st     <= E_BUS_W;
+endtask
+
 always_ff @(posedge clk) begin
 	// a store's answer is kept until WB takes it (WB can be held in the
 	// cycle it comes), and e_wst_done keeps the engine from doing the store
@@ -1094,14 +1662,17 @@ always_ff @(posedge clk) begin
 		// dirty bits have their power-up values from their initial blocks,
 		// and CINVA clears them when the software asks)
 		e_st <= E_IDLE; e_ret <= E_IDLE; e_sret <= E_IDLE; e_wret <= E_IDLE;
-		e_dc2_done <= 1'b0; e_wst_done <= 1'b0;
+		e_dc2_done <= 1'b0; e_wst_done <= 1'b0; e_wq <= 1'b0; e_exw <= 1'b0;
 		e_ldata <= '0; e_flt <= 1'b0; e_faddr <= '0; e_fssw <= '0;
 		e_part <= 1'b0; e_x <= '0; e_va <= '0; e_n <= '0; e_acc <= '0; e_fromline <= 1'b0; e_fillhit <= 1'b0;
+		e_early <= 1'b0; e_ig <= 2'd0; lb_post <= 1'b0; ap_q <= 1'b0;
+		e_est <= 1'b0; e_estd <= 1'b0; bo_sm <= 16'd0;
 		e_breq <= 1'b0;
 		bo <= '0; bo_wd <= '0; bo_line <= '0; bo_err <= 1'b0; bo_rd <= '0;
 		bo_avec <= 1'b0; bo_tci <= 1'b0; bo_left <= '0; bo_pn <= '0; bo_pa <= '0;
 		steal <= 1'b0; st_la <= '0; st_fc2 <= 1'b0; st_set <= '0;
-		f_set <= '0; f_way <= '0; f_tag <= '0;
+		m1_n <= 1'b0; m1_nq <= 1'b0; sp_bad <= 1'b0; sp_ok1 <= 1'b0; sp_x1 <= '0; m2_ph2 <= 1'b0; m2_st2 <= 1'b0;
+		f_set <= '0; f_way <= '0; f_tag <= '0; fv <= 2'd0;
 		pv_v <= 1'b0; pv_line <= '0; pv_lpa <= '0; pv_dirty <= 1'b0; pv_tln <= '0; pv_lock <= 1'b0;
 		pv_for <= 2'd0; pbe_r <= 1'b0; pbe_a <= '0;
 		mv_line <= '0;
@@ -1121,11 +1692,13 @@ always_ff @(posedge clk) begin
 		iatc_wla <= '0; iatc_wfc2 <= 1'b0; iatc_went <= '0;
 		iw_ent <= '0;
 		e_kill <= 1'b0;
+		e_pre <= 1'b0; pre_done <= 1'b0; pre_err <= 1'b0; m16_alone <= 1'b0;
 		sp_dw  <= 1'b0;
 		sp_job <= 1'b0;
 		wfs_p1 <= 1'b0;
 		e_job <= 1'b0;
-		m1_stale <= 1'b0;
+		m1_stale <= 1'b0; m1_fso <= 1'b0; ss_q <= 1'b0; m2_ssm <= 1'b0;
+		ss_line <= 1'b0;
 		sn_ph <= SN_IDLE; sn_src <= '0; sn_way <= '0; bo_cancel <= 1'b0;
 		bo_ingnt <= 1'b0; sn_pvm <= 1'b0; sn_bom <= 1'b0;
 		sn_look <= 1'b0; sn_hit <= 1'b0; sn_dirty <= 1'b0;
@@ -1160,24 +1733,80 @@ always_ff @(posedge clk) begin
 			m1.ack     <= dm_ack;
 			m1_tp      <= transp_of(dm_va, dm_super, dm_fc, dm_ack);
 			m1_aset    <= tc_p ? dm_va[16:13] : dm_va[15:12];
-			m1_stale   <= (dw && dw_src != 2'd0 && dw_set == dm_va[CSH:4]) || !e_quiet;
+			m1_stale   <= (dw && dw_src != 2'd0 && dw_set == dm_va[CSH:4]) || !e_quiet ||
+			              (e_fset && (dm_va[CSH:4] == f_set || CSB'(dm_va[CSH:4] + 1'd1) == f_set));
+			m1_fso     <= SAME_SET_ST && e_early && e_busq && !sn_rset &&
+			              !(dw && dw_src != 2'd0 && dw_set == dm_va[CSH:4]);
 		end
 		else begin
 			if (adv_dc1) m1.v <= 1'b0;
 			m1_tp <= transp_of(m1.a, m1.smode, m1.fc, m1.ack);
 			m1_aset <= tc_p ? m1.a[16:13] : m1.a[15:12];
-			if ((dw && dw_src != 2'd0 && dw_set == m1.a[CSH:4]) || !e_quiet) m1_stale <= 1'b1;
+			// (EARLY_LD: a lookup of the set a fill is about to install in
+			// waits for the install, then hits on the fast path, as before;
+			// lookups of other sets go on during the fill)
+			if ((dw && dw_src != 2'd0 && dw_set == m1_se) || !e_quiet ||
+			    (e_fset && (m1.a[CSH:4] == f_set || m1_set1 == f_set)))
+				m1_stale <= 1'b1;
 			// held, the RAMs and the ATC read DC1's own set again every
 			// clock (la_alt): a clock with the engine quiet and no write to
 			// that set makes the lookup good again from the next one
 			else if (!steal && !sn_rset) m1_stale <= 1'b0;
+			m1_fso <= SAME_SET_ST && e_early && e_busq && !sn_rset &&
+			          !(dw && dw_src != 2'd0 && dw_set == m1_se);
 		end
+		// SAME_SET_ST: this clock's lookup (m1_fso, not just after an
+		// install) a store's copyback miss. Its own line waits for install.
+		ss_line <= m1.a[CSH:4] == f_set && x_dc1.pa[31:CSH+1] == f_tag;
+		if (adv_ag || adv_dc1) ss_q <= 1'b0;
+		else ss_q <= SAME_SET_ST && m1_fso && (e_ig == 2'd0) && m1.v && (m1.mem == M_ST) &&
+		             (m1.msz != SZ_Q) && !m1_split && !m1_n && !m1.lock && !m1.pastc &&
+		             !m1.noalloc && (m1.ack == 2'd0) && dc_en && x_dc1.ok && !x_dc1.flt &&
+		             !x_dc1.walk && (x_dc1.cm == 2'b01) && !x_dc1.hit;
+		if (adv_dc1) m2_ssm <= m1.v && m1_stale && ss_rel;
+
+		// DC1's second lookup
+		if (adv_ag || adv_dc1) begin
+			m1_n <= 1'b0;
+		end
+		else if (m1_go2) begin
+			// the first lookup's clock ends: its result kept, the RAMs
+			// read the next set from here on
+			m1_n   <= 1'b1;
+			m1_nq  <= 1'b0;
+			sp_x1  <= x_dc1;
+			sp_ok1 <= m1_sfast && !(dw && dw_src != 2'd0 && dw_set == m1.a[CSH:4]);
+			sp_bad <= 1'b0;
+		end
+		else if (m1_n) begin
+			m1_nq <= 1'b1;
+			// disturbed: start over with the first lookup, once its set
+			// has been read again in a quiet clock (m1_stale)
+			if (sp_dist) begin
+				m1_n     <= 1'b0;
+				m1_stale <= 1'b1;
+			end
+		end
+		if (adv_dc1) m2_ph2 <= m1.v && m1_n;
+		// (a store across two lines with both lookups made: nothing is left
+		// for DC2 when both are copyback hits -- WB's two-part fast store
+		// writes them, wb_fs; anything else takes the engine as before)
+		if (adv_dc1) m2_st2 <= m1.v && m1_n && (m1.mem == M_ST) && sp_ok1 && !sp_bad && !sp_dist &&
+		                       !m1_stale && x_dc1.ok && !x_dc1.flt && x_dc1.hit && (x_dc1.cm == 2'b01) &&
+		                       !(dw && dw_src != 2'd0 && dw_set == m1_set1);
 
 		if (adv_dc1) begin
 			m2.r     <= m1;
-			m2.x     <= x_dc1;
+			m2.x     <= m16s_ok ? m16s_x : x_dc1;
+			if (ss_install) begin
+				m2.x.hit <= 1'b1;
+				m2.x.way <= dw_way;
+			end
 			m2.split <= m1_split;
 			m2.x1    <= '0;
+			m2.pre   <= 1'b0;
+			m2.m16a  <= m1.v && (m16_alone || m16_ld_out) && (m1.mem == M_ST) && (m1.msz == SZ_Q);
+			if (lb_adv1 && m1_stale) m2.x.ok <= 1'b0;
 			m2.fast  <= m1_fast && !m1_stale && !(dw && dw_src != 2'd0 && dw_set == m1.a[CSH:4]) &&
 			            e_idleq;
 			// (a store reads nothing: the copy's state does not matter; its
@@ -1185,10 +1814,46 @@ always_ff @(posedge clk) begin
 			m2.sfast <= m1_sfast && (m1.mem == M_ST ||
 			            (!m1_stale && !(dw && dw_src != 2'd0 && dw_set == m1.a[CSH:4]) &&
 			             e_idleq));
+			if (m1_n) begin
+				// both lookups made: the first part's result, the second's
+				// hit and way (same page, same tag: only the line differs).
+				// fast: DC2 answers from the two captures; sfast: the
+				// engine's split job may still use the first capture
+				m2.x     <= sp_x1;
+				m2.x1    <= x_dc1;
+				m2.x1.pa <= {sp_x1.pa[31:4] + 28'd1, 4'd0};
+				m2.fast  <= (m1.mem == M_LD) && sp_ok1 && !sp_bad && !sp_dist && !m1_stale && x_dc1.hit &&
+				            !(dw && dw_src != 2'd0 && dw_set == m1_set1);
+				m2.sfast <= sp_ok1 && !sp_bad && !sp_dist;
+				if (m1.mem == M_ST) begin
+					// (the second part's result counts only when it is a
+					// clean copyback hit, m2_st2: the engine's job, should it
+					// run, makes its own)
+					if (!(sp_ok1 && !sp_bad && !sp_dist && !m1_stale && x_dc1.ok && !x_dc1.flt &&
+					      x_dc1.hit && x_dc1.cm == 2'b01 &&
+					      !(dw && dw_src != 2'd0 && dw_set == m1_set1)))
+						m2.x1 <= '0;
+				end
+			end
 		end
 		else begin
 			if (adv_dc2) m2.r.v <= 1'b0;
 			if ((dw && dw_src != 2'd0 && dw_set == m2.r.a[CSH:4]) || !e_idleq) m2.fast <= 1'b0;
+			// a line installed in DC2's set (a fill's, or a restored victim)
+			// after its lookup: the lookup is spent, and the engine's job
+			// makes its own (E_S_XL), not a second fill of a line now there
+			// (EARLY_LD lets lookups run while a fill finishes).  Not an
+			// access whose own job runs or ran: the job keeps its result.
+			// (SAME_SET_ST: not the install of the fill whose set its miss
+			// was looked up in, the line another: a miss it stays)
+			if (dw && dw_src != 2'd0 && dw_set == m2.r.a[CSH:4] && !adv_dc2 && !e_job && !e_dc2_done &&
+			    !(m2_ssm && dw_src == 2'd1))
+				m2.x.ok <= 1'b0;
+			// (a second-lookup load's copy takes no merges for its second
+			// line, and one for its first would spoil that half)
+			if (m2_ph2 && ((dw && (dw_set == m2.r.a[CSH:4] || dw_set == m2_set1)) ||
+			               (wfm && (wfm_set == m2.r.a[CSH:4] || wfm_set == m2_set1))))
+				m2.fast <= 1'b0;
 			// its own split lookup (a read) leaves the copy as it was
 			if (((dw && dw_src != 2'd0 && dw_set == m2.r.a[CSH:4]) || !e_quiet) && m2.r.mem != M_ST)
 				m2.sfast <= 1'b0;
@@ -1204,6 +1869,36 @@ always_ff @(posedge clk) begin
 		else if (adv_wb) m4.r.v <= 1'b0;
 
 		if (adv_wb) e_wst_done <= 1'b0;
+
+		// the early MOVE16 store (m16_pre): its source read's mark is for
+		// the next memory uop into DC2 only; WB answers from the outcome
+		if (kill_now || (adv_dc1 && m1.v)) m16_alone <= 1'b0;
+		else if (m16_ld_out) m16_alone <= 1'b1;
+		if (wb_pre) begin
+			if (pre_err) begin
+				st_rdy_r   <= 1'b1;
+				st_fault_r <= 1'b1;
+				st_fssw    <= mk_ssw(1'b0, m4.r.lock, 1'b0, m4.r.msz, m4.r.fc);
+				st_faddr   <= m4.r.a;
+				e_wst_done <= 1'b1;
+			end
+			else begin
+				// answered this cycle (st_rdy): kept only if WB does not move
+				st_rdy_r   <= !adv_wb;
+				st_fault_r <= 1'b0;
+				e_wst_done <= !adv_wb;
+			end
+		end
+		if (adv_wb && m4.r.v && m4.pre) begin
+			pre_done <= 1'b0;
+			pre_err  <= 1'b0;
+		end
+		// synthesis translate_off
+		if (kill_now && ((m2.r.v && m2.pre) || (m3.r.v && m3.pre))) begin
+			$display("FAIL: DMU: an early MOVE16 store was discarded");
+			sim_kchk <= 1'b1;
+		end
+		// synthesis translate_on
 
 		//--------------------------------------------------------------
 		// the WB fast store
@@ -1230,6 +1925,15 @@ always_ff @(posedge clk) begin
 			dw_word <= lanes32(wfs_acc, m4.r.a[1:0]);
 			vp_set = m4.x.pa[CSH:4]; vp_wm[m4.x.way] = 1'b1; vp_dwe = 1'b1; vp_dv = 1'b1;
 			wfs_p1  <= 1'b1;
+		end
+		if (wb_wt && !sn_frz) begin
+			// (write-through: the line stays clean)
+			dw      <= 1'b1;
+			dw_set  <= m4.x.pa[CSH:4];
+			dw_way  <= m4.x.way;
+			dw_be   <= wbf_be;
+			dw_src  <= 2'd0;
+			dw_word <= wbf_word;
 		end
 		if (wfs_p1 && !sn_frz) begin
 			wfs_p1 <= 1'b0;
@@ -1264,13 +1968,45 @@ always_ff @(posedge clk) begin
 		tw_hvq <= tw_busy && !sn_frz && (f_set == tw_da[CSH:4]);
 		if (tw_busy) f_set <= tw_da[CSH:4];   // (lv_ra: the walk's set)
 
+		if (e_ig != 2'd0) e_ig <= e_ig - 2'd1;   // (EARLY_LD: set below at an install)
+		ap_q   <= ap_pre;
+		ap_tln <= victim(lve_q | (4'b0001 << f_way), rrc + 2'd1);   // (lv_ra: f_set)
+		lb_post <= 1'b0;                          // (LB_BEAT: set below at an install)
+		if (lb_post_ans) begin
+			e_ldata    <= take(bo_line, m2.r.a[3:0], nbytes(m2.r.msz));
+			e_flt      <= 1'b0;
+			e_dc2_done <= 1'b1;
+		end
+
 		//--------------------------------------------------------------
 		// engine (frozen while the snooper has the cache)
 		//--------------------------------------------------------------
+		// synthesis translate_off
+		// (PRE_PUSH: a grant in E_IDLE is pp_pre's, for the push taken there)
+		if (b_gnt && e_st == E_IDLE && !ap_q &&
+		    (sn_frz || wfs_p1 || !pv_v || !FAST_PUSH || bo_cancel || e_exw)) begin
+			$display("FAIL: dmu: a grant in E_IDLE with no push to take it");
+			$finish;
+		end
+		// (ALLOC_PRE: ... or ap_pre's, for the allocate taken there, with
+		// nothing before it and the store's own branch the one E_IDLE would
+		// have taken, a kill aside)
+		if (b_gnt && e_st == E_IDLE && ap_q &&
+		    (sn_frz || wfs_p1 || pv_v || e_exw || (mt_v && !mt_done) || wb_slow ||
+		     (ex_wq && adv_ex) || m16_pre || m16_pre1 || m16_pre2 ||
+		     f_set != m2.r.a[CSH:4] || ap_tln != victim(lve_q, rrc) ||
+		     (m2.r.v && !kill_now && !((dc2_slow && !dm_s1) && ss_fast && !e_job &&
+		                               m2.r.mem == M_ST && m2.x.ok && !m2.x.flt &&
+		                               m2.x.cm == 2'b01 && !m2.x.hit && !m2.r.noalloc)))) begin
+			$display("FAIL: dmu: the early allocate's grant where E_IDLE would not take it");
+			$finish;
+		end
+		// synthesis translate_on
 		if (!sn_frz)
 		case (e_st)
 		E_IDLE: begin
 			steal <= 1'b0;
+			e_wq  <= 1'b0;
 			// a fetch's walk: its registers loaded whatever the engine takes
 			// up (they are free while it is idle, and every other walk loads
 			// its own), so the job choice -- the kill late in it -- is not
@@ -1280,17 +2016,282 @@ always_ff @(posedge clk) begin
 			end
 			if (wfs_p1)
 				;                       // a split WB store's second part next
+			else if (pv_v) begin
+				// the victim of the fill just used: pushed before any other
+				// job (a later access to its address must find it in memory)
+				e_sret <= E_IDLE;
+				if (FAST_PUSH && !bo_cancel && !e_exw) begin
+					// E_PUSHV_B's and E_BUS's work here (the snooper finds
+					// the line in the push buffer this clock, in the queued
+					// push from the next, as through those states)
+					bo.line  <= 1'b1; bo.rd <= 1'b0; bo.tt <= TT_NORMAL; bo.tm <= TM_PUSH;
+					bo.upa   <= 2'd0; bo.ci <= 1'b0; bo.lock <= pv_lock; bo.locke <= 1'b0;
+					bo.ack   <= 2'd0; bo.tln <= pv_tln;
+					bo_pa    <= {pv_lpa, 4'd0};
+					bo_left  <= 3'd4;
+					bo_line  <= pv_line;
+					pv_v     <= 1'b0;
+					bo_err   <= 1'b0;
+					bo_got   <= 4'd0;
+					bo_tci   <= 1'b0;
+					bo_avec  <= 1'b0;
+					bo_rd    <= '0;
+					bo_ingnt <= 1'b0;
+					e_ret    <= E_IDLE;
+					e_breq   <= 1'b1;
+					e_st     <= E_BUS_W;
+					if (b_gnt) begin
+						// PRE_PUSH: the BIU took it at the fill's last TA
+						// (pp_pre); a grant from this clock's pp_idle
+						// comes in E_BUS_W
+						bo_pn    <= 3'd4;
+						bo_ingnt <= 1'b1;
+						e_breq   <= 1'b0;
+					end
+				end
+				else e_st <= E_PUSHV_B;
+			end
+			else if (ap_take) begin
+				// ALLOC_PRE: the store's allocate, which the BIU took at the
+				// fill's last TA: the FAST_SSTART / FAST_STMISS branch below,
+				// already granted.  Killed at that edge (m2 gone, its fields
+				// kept: DC1 could not advance into a held DC2) or now, the
+				// fill runs as a killed job's
+				e_kill <= !m2.r.v;
+				e_job  <= 1'b1;
+				e_part <= 1'b0;
+				e_va   <= m2.r.a;
+				e_x    <= m2.x;
+				e_acc  <= '0;
+				e_flt  <= 1'b0;
+				e_fromline <= 1'b0;
+				e_fillhit  <= 1'b0;
+				e_n    <= nbytes(m2.r.msz);
+				sp_dw  <= 1'b0;
+				sp_job <= 1'b0;
+				f_set  <= m2.r.a[CSH:4];
+				f_tag  <= m2.x.pa[31:CSH+1];
+				f_way  <= victim(lve_q, rrc);
+				e_sret <= E_S_XL;
+				start_fill(m2.x, m2.r.a);
+				bo.tln   <= ap_tln;
+				bo_pn    <= 3'd4;
+				bo_ingnt <= 1'b1;
+				e_breq   <= 1'b0;
+			end
 			else if (mt_v && !mt_done)
 				e_st <= E_M_START;
 			else if (wb_slow) begin
-				e_st <= E_W_START;
+				// the WB store job's setup, here rather than a clock later in
+				// a state of its own (the store waits in WB, m4 and st_data
+				// held): a plain bus write goes straight to E_BUS, the rest
+				// to E_W_PART
+				e_part <= 1'b0;
+				e_acc  <= lalign(st_data, m4.r.msz);
+				e_va   <= m4.r.a;
+				e_x    <= m4.x;
+				e_n    <= m4.split ? 3'(5'd16 - {1'b0, m4.r.a[3:0]}) : nbytes(m4.r.msz);
+				bo_err <= 1'b0;
+				if (FAST_BUS && !m4.split && !m4.r.lock &&
+				    !(m4.x.hit && dc_en && (m4.x.cm != 2'b00 || m4.r.msz == SZ_Q))) begin
+					// E_W_PART's plain bus write, decided two clocks early: a
+					// miss (or the cache off) has no line to push or update,
+					// and a write-through hit's update is wb_wt's.
+					// A MOVE16 store (SZ_Q) goes the same way as a line write
+					// of mv_line, which its source read filled before the
+					// store reached WB.
+					bo.line  <= (m4.r.msz == SZ_Q);
+					bo.rd    <= 1'b0;
+					bo.tt    <= (m4.r.msz == SZ_Q) ? TT_MOVE16 : fc_tt(m4.r.fc);
+					bo.tm    <= fc_tm(m4.r.fc);
+					bo.upa   <= m4.x.upa;
+					bo.ci    <= m4.x.cm[1];
+					bo.lock  <= 1'b0;
+					bo.locke <= m4.r.locke;     // (as E_W_PART: not split)
+					bo.ack   <= m4.r.ack;
+					bo.tln   <= 2'd0;
+					bo_pa    <= (m4.r.msz == SZ_Q) ? {m4.x.pa[31:4], 4'd0} : m4.x.pa;
+					bo_left  <= (m4.r.msz == SZ_Q) ? 3'd4 : nbytes(m4.r.msz);
+					bo_wd    <= lalign(st_data, m4.r.msz);
+					bo_line  <= mv_line;
+					e_wq     <= 1'b1;
+					e_ret    <= E_W_DONE;
+					e_st     <= E_BUS;
+				end
+				else
+					e_st   <= E_W_PART;
 				if (m4.x.ok && !m4.x.flt && m4.x.pa[31:21] == 11'b1111_1001_000)
 					pe_vram[5:4] <= {m4.split, 1'b1};
+			end
+			else if (ex_wq && adv_ex) begin
+				// the same plain bus write, set up as the store leaves EX
+				// (see ex_wq); E_BUS takes its data in WB
+				e_part   <= 1'b0;
+				e_va     <= m3.r.a;
+				e_x      <= m3.x;
+				e_n      <= nbytes(m3.r.msz);
+				bo_err   <= 1'b0;
+				bo.line  <= 1'b0;
+				bo.rd    <= 1'b0;
+				bo.tt    <= fc_tt(m3.r.fc);
+				bo.tm    <= fc_tm(m3.r.fc);
+				bo.upa   <= m3.x.upa;
+				bo.ci    <= m3.x.cm[1];
+				bo.lock  <= 1'b0;
+				bo.locke <= m3.r.locke;
+				bo.ack   <= m3.r.ack;
+				bo.tln   <= 2'd0;
+				bo_pa    <= m3.x.pa;
+				bo_left  <= nbytes(m3.r.msz);
+				e_wq     <= 1'b1;
+				e_exw    <= 1'b1;
+				e_ret    <= E_W_DONE;
+				e_st     <= E_BUS;
+				// (its perf count: in E_BUS, once the store is in WB)
+			end
+			else if ((m16_pre || m16_pre1 || m16_pre2) && !kill_now) begin
+				// the early MOVE16 store: E_W_START's line write, from DC2
+				// (or from DC1 as the store enters DC2)
+				logic [2:0] pfc; xres_t px;
+				pfc = m16_pre ? m2.r.fc : m1.fc;
+				px  = m16_pre ? m2.x : m16_pre2 ? m16s_x : x_dc1;
+				bo.line  <= 1'b1;
+				bo.rd    <= 1'b0;
+				bo.tt    <= TT_MOVE16;
+				bo.tm    <= fc_tm(pfc);
+				bo.upa   <= px.upa;
+				bo.ci    <= px.cm[1];
+				bo.lock  <= 1'b0;
+				bo.locke <= 1'b0;
+				bo.ack   <= 2'd0;
+				bo.tln   <= 2'd0;
+				bo_pa    <= {px.pa[31:4], 4'd0};
+				bo_left  <= 3'd4;
+				bo_line  <= mv_line;
+				bo_err   <= 1'b0;
+				e_wq     <= 1'b1;
+				e_pre    <= 1'b1;
+				e_ret    <= E_W_DONE;
+				e_st     <= E_BUS;
+				if (!m16_pre)     m2.pre <= 1'b1;   // entering DC2 now
+				else if (adv_dc2) m3.pre <= 1'b1;
+				else              m2.pre <= 1'b1;
+				if (px.pa[31:21] == 11'b1111_1001_000)
+					pe_vram[5:4] <= 2'b01;
 			end
 			else if (((dc2_slow && !dm_s1) || (e_job && m2.r.v && !e_dc2_done)) && !kill_now) begin
 				// Clear at scheduling; a snoop may freeze E_S_START through a kill.
 				e_kill <= 1'b0;
 				e_st   <= E_S_START;
+				if (FAST_SPLIT && m2.sfast && !e_job) begin
+					// E_S_START's work for the fast split job, now: the next
+					// line's lookup through the stolen ports
+					e_job  <= 1'b1;
+					e_part <= 1'b0;
+					e_va   <= m2.r.a;
+					e_x    <= m2.x;
+					e_acc  <= '0;
+					e_flt  <= 1'b0;
+					e_fromline <= 1'b0;
+					e_fillhit  <= 1'b0;
+					e_n    <= 3'(5'd16 - {1'b0, m2.r.a[3:0]});
+					sp_dw  <= 1'b0;
+					sp_job <= 1'b1;
+					steal  <= 1'b1;
+					st_la  <= {m2.r.a[31:4] + 28'd1, 4'd0};
+					st_fc2 <= m2.r.smode;
+					st_set <= m2.r.a[CSH:4] + 1'd1;
+					e_st   <= E_SP_W;
+				end
+				else if (FAST_M16RD && m16_hit && !e_job) begin
+					// E_S_START's copy and its MOVE16 source-hit line read,
+					// now (a clock sooner than E_S_START would)
+					e_job  <= 1'b1;
+					e_part <= 1'b0;
+					e_va   <= m2.r.a;
+					e_x    <= m2.x;
+					e_acc  <= '0;
+					e_flt  <= 1'b0;
+					e_fromline <= 1'b0;
+					e_fillhit  <= 1'b0;
+					e_n    <= nbytes(m2.r.msz);
+					sp_dw  <= 1'b0;
+					sp_job <= 1'b0;
+					steal  <= 1'b1;
+					st_set <= m2.r.a[CSH:4];
+					f_way  <= m2.x.way;
+					e_st   <= E_S_RDW;
+				end
+				else if (FAST_SSTART && ss_fast) begin
+					// E_S_START's copy, now (the lookup cannot change at
+					// this edge: no line goes into its set, ss_fast)
+					e_job  <= 1'b1;
+					e_part <= 1'b0;
+					e_va   <= m2.r.a;
+					e_x    <= m2.x;
+					e_acc  <= '0;
+					e_flt  <= 1'b0;
+					e_fromline <= 1'b0;
+					e_fillhit  <= 1'b0;
+					e_n    <= nbytes(m2.r.msz);
+					sp_dw  <= 1'b0;
+					sp_job <= 1'b0;
+					e_st   <= E_S_ACT;
+					// A fresh DC2 lookup already has the store's translation and miss.
+					if (FAST_STMISS && !e_job && m2.r.mem == M_ST && !m2.x.flt &&
+					    dc_en && !m2.r.pastc && !m2.r.noalloc && !bo_cancel &&
+					    m2.x.cm == 2'b01 && !m2.x.hit) begin
+						f_set  <= m2.r.a[CSH:4];
+						f_tag  <= m2.x.pa[31:CSH+1];
+						f_way  <= victim(lve_q, rrc);
+						e_sret <= E_S_XL;
+						start_fill(m2.x, m2.r.a);
+					end
+					// FAST_LDMISS: E_S_ACT's allocating read miss, now (a
+					// store in EX holds dc2_slow; hz covers one in WB)
+					if (FAST_LDMISS && !e_job && m2.r.mem == M_LD && m2.x.ok && !m2.x.flt &&
+					    !m2.x.hit && dc_en && !m2.x.cm[1] && !m2.r.lock && (m2.r.ack == 2'd0) &&
+					    (m2.r.msz != SZ_Q) && !m2.r.pastc && !m2.r.noalloc && !m2.split &&
+					    !hz && !bo_cancel) begin
+						f_set  <= m2.r.a[CSH:4];
+						f_tag  <= m2.x.pa[31:CSH+1];
+						f_way  <= victim(lve_q, rrc);
+						e_sret <= E_S_XL;
+						start_fill(m2.x, m2.r.a);
+					end
+				end
+				else if (FAST_NSRD && ns_rd && !e_job) begin
+					// E_S_START's copy and its PA_NS bus read, now (the
+					// lookup is a cache-inhibited miss: no line going into
+					// the set changes it)
+					logic m16;
+					m16 = (m2.r.msz == SZ_Q);
+					e_job  <= 1'b1;
+					e_part <= 1'b0;
+					e_va   <= m2.r.a;
+					e_x    <= m2.x;
+					e_acc  <= '0;
+					e_flt  <= 1'b0;
+					e_fromline <= 1'b0;
+					e_fillhit  <= 1'b0;
+					e_n    <= nbytes(m2.r.msz);
+					sp_dw  <= 1'b0;
+					sp_job <= 1'b0;
+					bo.line  <= m16;
+					bo.rd    <= 1'b1;
+					bo.tt    <= m16 ? TT_MOVE16 : fc_tt(m2.r.fc);
+					bo.tm    <= fc_tm(m2.r.fc);
+					bo.upa   <= m2.x.upa;
+					bo.ci    <= 1'b1;
+					bo.lock  <= 1'b0;
+					bo.locke <= 1'b0;
+					bo.ack   <= 2'd0;
+					bo.tln   <= 2'd0;
+					bo_pa    <= m16 ? {m2.x.pa[31:4], 4'd0} : m2.x.pa;
+					bo_left  <= m16 ? 3'd4 : nbytes(m2.r.msz);
+					e_ret    <= E_S_BUSD;
+					e_st     <= E_BUS;
+				end
 				if ((m2.r.mem == M_LD || m2.r.mem == M_RMW) && m2.x.ok && !m2.x.flt &&
 				    m2.x.pa[31:21] == 11'b1111_1001_000)
 					pe_vram[2:1] <= {m2.split, 1'b1};
@@ -1327,10 +2328,40 @@ always_ff @(posedge clk) begin
 				st_set <= m2.r.a[CSH:4] + 1'd1;
 				e_st   <= E_SP_W;
 			end
+			else if (m2.r.msz == SZ_Q && m2.r.mem == M_LD && m2.x.ok && !m2.x.flt &&
+			         m2.x.hit && !m2.x.cm[1] && !m2.r.lock && dc_en) begin
+				// a MOVE16 source hit: E_S_ACT would take E_S_RD's line
+				// read with this same lookup; start it now (E_S_RD's work,
+				// two clocks sooner)
+				steal  <= 1'b1;
+				st_set <= m2.r.a[CSH:4];
+				f_way  <= m2.x.way;
+				e_st   <= E_S_RDW;
+			end
+			else if (ns_rd) begin
+				// E_S_ACT's bus read, a clock sooner (PA_NS_*); a MOVE16's
+				// line read as E_S_ACT sets it up
+				logic m16;
+				m16 = (m2.r.msz == SZ_Q);
+				bo.line  <= m16;
+				bo.rd    <= 1'b1;
+				bo.tt    <= m16 ? TT_MOVE16 : fc_tt(m2.r.fc);
+				bo.tm    <= fc_tm(m2.r.fc);
+				bo.upa   <= m2.x.upa;
+				bo.ci    <= 1'b1;
+				bo.lock  <= 1'b0;
+				bo.locke <= 1'b0;
+				bo.ack   <= 2'd0;
+				bo.tln   <= 2'd0;
+				bo_pa    <= m16 ? {m2.x.pa[31:4], 4'd0} : m2.x.pa;
+				bo_left  <= m16 ? 3'd4 : nbytes(m2.r.msz);
+				e_ret    <= E_S_BUSD;
+				e_st     <= E_BUS;
+			end
 			else
 				e_st   <= m2.x.ok ? E_S_ACT : E_S_XL;
 		end
-		E_SP_W: e_st <= E_SP_2;         // the RAMs register the stolen address
+		E_SP_W: e_st <= E_SP_2;        // the RAMs register the stolen address
 		E_SP_3: begin
 			logic [2:0] n0;
 			n0 = 3'(5'd16 - {1'b0, m2.r.a[3:0]});
@@ -1340,6 +2371,14 @@ always_ff @(posedge clk) begin
 				// to read; WB writes them
 				m2.x1 <= e_x;
 				e_st  <= E_S_DONE;
+				if (FAST_SPLIT && !(pbe_r && pv_for == 2'd0)) begin
+					// what E_S_DONE would do, a clock sooner
+					e_job      <= 1'b0;
+					e_dc2_done <= 1'b1;
+					e_ldata    <= e_acc;
+					steal      <= 1'b0;
+					e_st       <= E_IDLE;
+				end
 			end
 			else if (!e_kill && m2.sfast && m2.r.mem == M_LD && e_x.ok && !e_x.flt && !e_x.walk &&
 			    e_x.hit && !e_x.cm[1] &&
@@ -1352,6 +2391,15 @@ always_ff @(posedge clk) begin
 				         etk;
 				m2.x1 <= e_x;
 				e_st  <= E_S_DONE;
+				if (FAST_SPLIT && !(pbe_r && pv_for == 2'd0)) begin
+					// what E_S_DONE would do, a clock sooner
+					e_job      <= 1'b0;
+					e_dc2_done <= 1'b1;
+					e_ldata    <= (fast_data & ~((32'd1 << (8 * (nbytes(m2.r.msz) - n0))) - 32'd1)) |
+					              etk;
+					steal      <= 1'b0;
+					e_st       <= E_IDLE;
+				end
 			end
 			else begin
 				steal  <= 1'b0;
@@ -1496,6 +2544,9 @@ always_ff @(posedge clk) begin
 					f_way  <= victim(lve_q, rrc);
 					e_sret <= E_S_XL;
 					e_st   <= E_FILL;
+					if (FAST_STMISS && !bo_cancel) begin
+						start_fill(e_x, e_va);
+					end
 				end
 				else e_st <= E_S_NEXT;
 			end
@@ -1519,7 +2570,10 @@ always_ff @(posedge clk) begin
 				f_tag  <= e_x.pa[31:CSH+1];
 				f_way  <= victim(lve_q, rrc);
 				e_sret <= E_S_XL;
-				e_st   <= E_FILL;
+				if (!bo_cancel) begin
+					start_fill(e_x, e_va);
+				end
+				else e_st <= E_FILL;
 			end
 			else if (rd) begin
 				// cache inhibited, no-allocate miss, locked, MOVE16 miss,
@@ -1574,16 +2628,40 @@ always_ff @(posedge clk) begin
 			e_st   <= E_S_RDW;
 		end
 		E_S_RDW: e_st <= E_S_RD2;
-		E_S_RD2: begin
+		E_S_RD2: if (e_kill) begin
+			// the uop was discarded during the read (E_S_START's MOVE16
+			// source read skips E_S_ACT's check): DC2 may hold a newer uop
+			steal <= 1'b0;
+			e_job <= 1'b0;
+			e_st  <= E_IDLE;
+		end
+		else begin
 			if (m2.r.msz == SZ_Q) mv_line <= dq_w;
 			else e_acc <= (e_acc << (8 * e_n)) | etk;
-			e_st <= E_S_NEXT;
+			if (FAST_M16RD && m2.r.msz == SZ_Q && !m2.split && !(pbe_r && pv_for == 2'd0)) begin
+				// a MOVE16 source line read: what E_S_NEXT and E_S_DONE
+				// would do, two clocks sooner (nothing for e_ldata)
+				m2.x       <= e_x;
+				e_job      <= 1'b0;
+				e_dc2_done <= 1'b1;
+				steal      <= 1'b0;
+				e_st       <= E_IDLE;
+			end
+			else e_st <= E_S_NEXT;
 		end
 		E_S_BUSD: begin
 			// the bus read finished
 			// (an acknowledge cycle's TEA is no access error: IACK takes the
 			// spurious vector, BKPT the illegal instruction exception)
-			if (bo_err && (m2.r.ack == 2'd0)) begin
+			if (e_kill) begin
+				// the uop was discarded while its read was on the bus (a
+				// PA_NS_* read goes before the older instructions are
+				// done): DC2 may hold a newer uop by now, so leave m2 alone
+				steal <= 1'b0;
+				e_job <= 1'b0;
+				e_st  <= E_IDLE;
+			end
+			else if (bo_err && (m2.r.ack == 2'd0)) begin
 				// FA is the operand's first byte even when a later part
 				// faulted (MA marks an ATC fault only, 8.4.6.2)
 				e_flt   <= 1'b1;
@@ -1603,6 +2681,12 @@ always_ff @(posedge clk) begin
 			end
 		end
 		E_S_NEXT: begin
+			// synthesis translate_off
+			if (e_kill && m2.r.v) begin
+				$display("FAIL: DMU: a discarded job wrote a newer uop's translation");
+				sim_kchk <= 1'b1;
+			end
+			// synthesis translate_on
 			if (m2.split && !e_part) begin
 				m2.x   <= e_x;                 // part 0, for WB
 				e_part <= 1'b1;
@@ -1641,15 +2725,7 @@ always_ff @(posedge clk) begin
 		// WB store through the engine (write-through, cache-inhibited,
 		// locked, split, MOVE16)
 		//==============================================================
-		E_W_START: begin
-			e_part <= 1'b0;
-			e_acc  <= lalign(st_data, m4.r.msz);
-			e_va   <= m4.r.a;
-			e_x    <= m4.x;
-			e_n    <= m4.split ? 3'(5'd16 - {1'b0, m4.r.a[3:0]}) : nbytes(m4.r.msz);
-			bo_err <= 1'b0;
-			e_st   <= E_W_PART;
-		end
+		// (E_W_START is no longer entered: E_IDLE sets up the WB store job)
 		E_W_PART: begin
 			logic [15:0] be; logic upd;
 			be  = bmask(e_va[3:0], e_n);
@@ -1706,8 +2782,15 @@ always_ff @(posedge clk) begin
 		end
 		E_W_DONE: begin
 			// a bus error on the write, or on a push the write made (7.6.1):
-			// an access error
-			if (bo_err || (pbe_r && pv_for == 2'd1)) begin
+			// an access error (an early MOVE16 store's makes no push; WB
+			// takes its outcome)
+			if (e_pre) begin
+				e_pre    <= 1'b0;
+				pre_done <= 1'b1;
+				pre_err  <= bo_err;
+				e_st     <= E_IDLE;
+			end
+			else if (bo_err || (pbe_r && pv_for == 2'd1)) begin
 				st_rdy_r     <= 1'b1;
 				st_fault_r   <= 1'b1;
 				st_fssw    <= bo_err ? mk_ssw(1'b0, m4.r.lock, 1'b0, m4.r.msz, m4.r.fc)
@@ -1828,6 +2911,8 @@ always_ff @(posedge clk) begin
 			// (a write this cycle reaches the copy at the write port)
 			sc_lv <= lve_q;
 			sc_ld <= ld_q;                 // (ld_ra: sc_set)
+			// FAST_CPUSH: dq_w is the way E_M_SCAN2 looks at
+			if (FAST_CPUSH) f_way <= ms_i[1:0];
 			e_st <= E_M_SCAN2;
 		end
 		E_M_SCAN2: begin
@@ -1837,7 +2922,57 @@ always_ff @(posedge clk) begin
 			                 (mt_scope == 2'd1 && tq_b[w] == mt_addr[31:CSH+1]) ||
 			                 (mt_scope == 2'd2 && (tc_p ? tq_b[w][CTW-1:12-CSH] == mt_addr[31:13]
 			                                            : tq_b[w][CTW-1:11-CSH] == mt_addr[31:12])));
-			if (m && mt_op == MT_CPUSH && sc_ld[w]) begin
+			if (m && mt_op == MT_CPUSH && sc_ld[w] && FAST_CPUSH) begin
+				// push it from here: the set's data (dq_w, f_way == w) and
+				// tags (tq_b) are read since E_M_SCAN, as E_PUSHV_W reads
+				// them after E_PUSHV; invalidated as there
+				est_t nxt;
+				pe_mmu[3] <= 1'b1;
+				f_set    <= s;
+				pv_lock  <= 1'b0;
+				pv_for   <= 2'd2;
+				vp_set = s; vp_wm[w] = 1'b1;
+				vp_lwe = 1'b1; vp_lv = 1'b0; vp_dwe = 1'b1; vp_dv = 1'b0;
+				// then where the scan goes next (the steal keeps the set
+				// read through the push)
+				if ((mt_scope == 2'd1 && w == 2'd3) || &ms_i) nxt = E_M_IC;
+				else begin
+					ms_i  <= ms_i + 1'd1;
+					f_way <= w + 2'd1;
+					nxt   = (w == 2'd3) ? E_M_SCAN : E_M_SCAN2;
+				end
+				if (!bo_cancel && !e_exw) begin
+					// E_PUSHV_B's and E_BUS's work here too, as FAST_PUSH
+					// does from E_IDLE (the snooper finds the line in the
+					// cache this clock, in the queued push from the next)
+					bo.line  <= 1'b1; bo.rd <= 1'b0; bo.tt <= TT_NORMAL; bo.tm <= TM_PUSH;
+					bo.upa   <= 2'd0; bo.ci <= 1'b0; bo.lock <= 1'b0; bo.locke <= 1'b0;
+					bo.ack   <= 2'd0; bo.tln <= w;
+					bo_pa    <= {tq_b[w], s, 4'd0};
+					bo_left  <= 3'd4;
+					bo_line  <= dq_w;
+					bo_err   <= 1'b0;
+					bo_got   <= 4'd0;
+					bo_tci   <= 1'b0;
+					bo_avec  <= 1'b0;
+					bo_rd    <= '0;
+					bo_ingnt <= 1'b0;
+					e_ret    <= nxt;
+					e_sret   <= nxt;
+					e_breq   <= 1'b1;
+					e_st     <= E_BUS_W;
+				end
+				else begin
+					pv_v     <= 1'b1;
+					pv_line  <= dq_w;
+					pv_lpa   <= {tq_b[w], s};
+					pv_dirty <= 1'b1;
+					pv_tln   <= w;
+					e_sret   <= nxt;
+					e_st     <= E_PUSHV_B;
+				end
+			end
+			else if (m && mt_op == MT_CPUSH && sc_ld[w]) begin
 				// push (it is invalidated with the push)
 				pe_mmu[3] <= 1'b1;
 				f_set   <= s;
@@ -1855,6 +2990,7 @@ always_ff @(posedge clk) begin
 				if ((mt_scope == 2'd1 && w == 2'd3) || &ms_i) e_st <= E_M_IC;
 				else begin
 					ms_i <= ms_i + 1'd1;
+					if (FAST_CPUSH) f_way <= w + 2'd1;
 					e_st <= (w == 2'd3) ? E_M_SCAN : E_M_SCAN2;
 				end
 			end
@@ -1904,6 +3040,9 @@ always_ff @(posedge clk) begin
 		end
 		E_FILLW: e_st <= E_FILL_W;
 		E_FILL_W: begin
+			// synthesis translate_off
+			if (pv_v) begin $display("FAIL: dmu: a fill with the push buffer full"); $finish; end
+			// synthesis translate_on
 			if (lve_q[f_way] && ld_q[f_way]) begin     // (ld_ra, lv_ra: f_set)
 				pv_v     <= 1'b1;
 				pv_line  <= dq_w;
@@ -1924,7 +3063,7 @@ always_ff @(posedge clk) begin
 			e_ret   <= E_FILL_INS;
 			e_st    <= E_BUS;
 		end
-		E_FILL_INS: begin
+		E_FILL_INS: if (fv == 2'd0) begin   // (the victim's steps done)
 			if (!bo_err && !bo_tci) begin
 				dw      <= 1'b1;
 				dw_set  <= f_set;
@@ -1936,7 +3075,8 @@ always_ff @(posedge clk) begin
 				tway_b  <= f_way;
 				twd_b   <= f_tag;
 				vp_set = f_set; vp_wm[f_way] = 1'b1;
-				vp_lwe = 1'b1; vp_lv = 1'b1; vp_dwe = 1'b1; vp_dv = 1'b0;
+				vp_lwe = 1'b1; vp_lv = 1'b1; vp_dwe = 1'b1;
+				vp_dv = e_early && e_est && e_estd;   // (EARLY_ST: its store merged)
 				rrc <= rrc + 2'd1;
 			end
 			else if (pv_v) begin
@@ -1950,7 +3090,24 @@ always_ff @(posedge clk) begin
 				vp_lwe = 1'b1; vp_lv = 1'b1; vp_dwe = 1'b1; vp_dv = pv_dirty;
 				pv_v <= 1'b0;
 			end
-			if (bo_err && fill_late_ok) begin
+			if (e_early) begin
+				// EARLY_LD: the load was answered at its beat; a later beat's
+				// bus error (no exception: what it needed arrived, MC68040UM
+				// 7.6.1) or TCI leaves the line unallocated, as above
+				e_early <= 1'b0; e_ig <= 2'd1;
+				e_est   <= 1'b0;
+				lb_post <= !bo_err && !bo_tci && !e_est;
+				e_st    <= E_IDLE;
+				// synthesis translate_off
+				// (EARLY_ST: a store answered at its first beat is lost with
+				// a line that is not installed; RAM never ends a fill so)
+				if (e_est && (bo_err || bo_tci)) begin
+					$display("FAIL: DMU: an early store's fill failed or was inhibited");
+					sim_kchk <= 1'b1;
+				end
+				// synthesis translate_on
+			end
+			else if (bo_err && fill_late_ok) begin
 				// a later beat of the line failed, but what the access needs
 				// arrived (MC68040UM 7.6.1, 4.6.1): no exception, the line not
 				// allocated; a load takes its operand from what was read, a
@@ -1973,12 +3130,35 @@ always_ff @(posedge clk) begin
 				e_x.cm     <= 2'b11;
 				e_st       <= (m2.r.mem != M_ST) ? E_S_ACT : E_S_NEXT;
 			end
-			else if (pv_v) e_st <= E_PUSHV_B;
-			else if (m2.r.mem == M_LD && e_sret == E_S_XL) begin
+			// (A dirty victim waits in the push buffer while the access the
+			// fill was for completes, and is pushed from E_IDLE before the
+			// engine takes anything else: MC68040UM 4.6.2 has the push after
+			// the line read, and the access does not wait for it.  Before,
+			// the push came first, took bo_line, and the access looked its
+			// own line up again: about 20 clocks after the fill with ideal
+			// memory.  Not for a split access, whose second part may fill
+			// and need the push buffer itself.)
+			else if ((m2.r.mem == M_LD || (m2.r.mem == M_RMW && !m2.r.lock && !m2.split)) &&
+			         e_sret == E_S_XL && !(pv_v && m2.split)) begin
 				// a load's own fill: its operand from the line just read
-				// (still in bo_line), not a second lookup of that line
+				// (still in bo_line), not a second lookup of that line.  An
+				// unlocked read-modify-write the same: its read is a load's,
+				// and its write in WB finds the way just installed.
 				e_fillhit <= 1'b1;
+				if (m2.r.mem == M_RMW) begin
+					e_x.hit <= 1'b1;
+					e_x.way <= f_way;
+				end
 				e_st      <= E_S_ACT;
+			end
+			else if (pv_v && !(FAST_STMISS && m2.r.mem == M_ST && e_sret == E_S_XL && !m2.split))
+				e_st <= E_PUSHV_B;
+			else if (FAST_STMISS && m2.r.mem == M_ST && e_sret == E_S_XL) begin
+				// a store's own fill: the part is a hit in the way just
+				// installed, which is all the second lookup would say
+				e_x.hit <= 1'b1;
+				e_x.way <= f_way;
+				e_st    <= E_S_NEXT;
 			end
 			else e_st <= e_sret;
 		end
@@ -2037,11 +3217,40 @@ always_ff @(posedge clk) begin
 				e_st      <= e_ret;
 			end
 			else begin
+				if (e_exw) begin
+					// a job set up in EX: the store is in WB now (else
+					// dropped below), its data with it
+					bo_wd <= bo_wdx;
+					e_acc <= bo_wdx;
+					e_exw <= 1'b0;
+					if (exw_ok && e_x.ok && !e_x.flt && e_x.pa[31:21] == 11'b1111_1001_000)
+						pe_vram[5:4] <= 2'b01;
+				end
 				e_breq <= 1'b1;
 				e_st   <= E_BUS_W;
 			end
 		end
 		E_BUS_W: begin
+			// LB_LD: a load in DC2 of the line still being filled after its
+			// first load's early answer is answered from the beats already
+			// in the line buffer (bo_line, bo_got).  Not with a store older
+			// than it in EX or WB (those wait for the engine and are not in
+			// the buffer), a fill that has met an error or TCI so far, a
+			// victim still to push, or a snoop in progress.
+			if (LB_LD && e_early && lb_ok && fv == 2'd0 && !bo_err && !bo_tci && !sn_frz &&
+			    m2.r.v && m2.r.mem == M_LD && m2.r.msz != SZ_Q && !m2.split && !m2_ph2 &&
+			    !e_job && !e_dc2_done && !kill_now &&
+			    m2.r.fc == lb_fc && m2.r.ack == 2'd0 && !m2.r.lock && !m2.r.pastc &&
+			    m2.r.smode == lb_s && m2.r.a[31:4] == lb_va &&
+			    !(m3.r.v && m3.r.mem != M_LD) && !(m4.r.v && m4.r.mem != M_LD) &&
+			    ((lb_need & ~(bo_got | lb_beat)) == 4'd0)) begin
+				logic [127:0] ln;
+				ln = bo_line;
+				if (lb_beat != 4'd0) ln[127 - 32*b_rbeat -: 32] = b_rdata;
+				e_ldata    <= take(ln, m2.r.a[3:0], nbytes(m2.r.msz));
+				e_flt      <= 1'b0;
+				e_dc2_done <= 1'b1;
+			end
 			if (bo_cancel && !b_gnt && !bo_ingnt) begin
 				// not on the bus yet (the snooped master has it): dropped
 				bo_cancel <= 1'b0;
@@ -2061,14 +3270,91 @@ always_ff @(posedge clk) begin
 			end
 			if (b_rvalid) begin
 				if (bo.line) begin
-					bo_line[127 - 32*b_rbeat -: 32] <= b_rdata;
+					// (EARLY_ST: not over the bytes its store merged)
+					for (int j = 0; j < 4; j++)
+						if (!(e_est && bo_sm[4*(3 - b_rbeat) + j]))
+							bo_line[32*(3 - b_rbeat) + 8*j +: 8] <= b_rdata[8*j +: 8];
 					bo_got[b_rbeat] <= 1'b1;
 					if (b_rbeat == bo_pa[3:2]) bo_tci <= b_rtci;
+				end
+				// EARLY_LD: the beat that completes a load's bytes answers it
+				// (its own fill, not split, cachable so far, the victim's steps
+				// done); the line itself is installed at the last beat
+				if (ea_now) begin
+					logic [127:0] ln;
+					logic  [31:0] op;
+					xres_t        xf;
+					ln = bo_line;
+					ln[127 - 32*b_rbeat -: 32] = b_rdata;
+					op = (e_acc << (8 * e_n)) | take(ln, e_va[3:0], e_n);
+					xf = e_x;
+					xf.hit = 1'b1;
+					xf.way = f_way;
+					e_acc      <= op;
+					e_ldata    <= op;
+					e_x        <= xf;
+					// (FAST_ANS: DC2 may have moved on with it in this clock;
+					// then the answer is spent and the lookup goes with it)
+					if (ans_now && adv_dc2) m3.x <= xf;
+					else                    m2.x <= xf;
+					e_job      <= 1'b0;
+					e_dc2_done <= !(ans_now && adv_dc2);
+					e_early    <= 1'b1;
+					lb_va      <= e_va[31:4];
+					lb_s       <= m2.r.smode;
+					lb_fc      <= m2.r.fc;
+					lb_ok      <= (fc_tt(m2.r.fc) == TT_NORMAL) && (m2.r.ack == 2'd0) && !m2.r.lock && !m2.r.pastc;
+					// Block buffer loads and wb_slow until wb_fast can write the line.
+					if (m2.r.mem == M_RMW) begin
+						e_est  <= 1'b1;
+						e_estd <= 1'b0;
+						bo_sm  <= 16'd0;
+						lb_ok  <= 1'b0;
+					end
+					// the victim has been read (fv done, or before the bus on
+					// E_FILL's path): the engine gives the cache's read ports
+					// back, so DC1 is not held for the rest of the line
+					steal      <= 1'b0;
 				end
 				else begin
 					bo_rd   <= (bo_rd << (8 * bo_pn)) | grab(b_rdata, bo_pn, bo_pa[1:0]);
 					bo_avec <= b_ravec;
 				end
+				// EARLY_ST: a store's own fill answers it at its first beat,
+				// a hit in the way being filled; WB merges its bytes (wb_lbm)
+				// and the line is installed at the last beat, as a load's.
+				// No load is answered from the buffer (lb_ok): it would not
+				// have the store's bytes until WB.
+				if (est_now) begin
+					xres_t xf;
+					xf = e_x;
+					xf.hit = 1'b1;
+					xf.way = f_way;
+					e_x        <= xf;
+					// (FAST_ANS: DC2 may have moved on with it in this clock)
+					if (est_ans && adv_dc2) m3.x <= xf;
+					else                    m2.x <= xf;
+					e_ldata    <= e_acc;
+					e_job      <= 1'b0;
+					e_dc2_done <= !(est_ans && adv_dc2);
+					e_early    <= 1'b1;
+					e_est      <= 1'b1;
+					e_estd     <= 1'b0;
+					bo_sm      <= 16'd0;
+					lb_ok      <= 1'b0;
+					steal      <= 1'b0;
+				end
+			end
+			// EARLY_ST: the store in WB, its bytes into the line buffer (after
+			// the beat above: its bytes win in a clock that has both)
+			if (wb_lbm) begin
+				for (int j = 0; j < 16; j++)
+					if (wbf_be[j]) bo_line[8*j +: 8] <= wbf_word[8*(j % 4) +: 8];
+				bo_sm      <= bo_sm | wbf_be;
+				e_estd     <= 1'b1;
+				st_rdy_r   <= !adv_wb;
+				st_fault_r <= 1'b0;
+				e_wst_done <= !adv_wb;
 			end
 			if (b_err && bo_ingnt) begin
 				// a push that ends in TEA: recorded for the access error the
@@ -2083,7 +3369,7 @@ always_ff @(posedge clk) begin
 				e_st   <= e_ret;
 			end
 			else if (b_done && bo_ingnt) begin
-				if (bo.line && bo.rd && e_ret == E_S_BUSD &&
+				if (bo.line && bo.rd && e_ret == E_S_BUSD && !e_kill &&
 				    m2.r.msz == SZ_Q && !(pbe_r && pv_for == 2'd0)) begin
 					// a MOVE16 source line read from the bus answers DC2
 					// at its last beat's TA (that beat comes with done),
@@ -2099,12 +3385,145 @@ always_ff @(posedge clk) begin
 					steal      <= 1'b0;
 					e_st       <= E_IDLE;
 				end
+				else if (e_early && fv == 2'd0 && !bo_err && !bo_tci &&
+				         !(b_rvalid && b_rbeat == bo_pa[3:2] && b_rtci)) begin
+					// EARLY_LD: the line of a load answered at its beat is
+					// installed at the last beat's TA, as below (no answer:
+					// DC2 holds another access by now), and the engine is idle
+					dw      <= 1'b1;
+					dw_set  <= f_set;
+					dw_way  <= f_way;
+					dw_be   <= 16'hFFFF;
+					dw_src  <= 2'd1;
+					tw_b    <= 1'b1;
+					tset_b  <= f_set;
+					tway_b  <= f_way;
+					twd_b   <= f_tag;
+					// (EARLY_ST: dirty with its store's bytes, merged before
+					// or in this clock; else the store writes it from WB)
+					vp_set = f_set; vp_wm[f_way] = 1'b1;
+					vp_lwe = 1'b1; vp_lv = 1'b1; vp_dwe = 1'b1;
+					vp_dv = e_est && (e_estd || wb_lbm);
+					rrc     <= rrc + 2'd1;
+					e_early <= 1'b0; e_ig <= 2'd1;
+					e_est   <= 1'b0;
+					lb_post <= !e_est;
+					steal   <= 1'b0;
+					e_st    <= E_IDLE;
+				end
+				else if (bo.line && bo.rd && e_ret == E_FILL_INS && !e_kill && !e_early &&
+				         (m2.r.mem == M_LD || (FAST_RMW && m2.r.mem == M_RMW && !m2.r.lock)) &&
+				         e_sret == E_S_XL && !m2.split &&
+				         fv == 2'd0 && !bo_err && !bo_tci &&
+				         !(b_rvalid && b_rbeat == bo_pa[3:2] && b_rtci) &&
+				         !(pbe_r && pv_for == 2'd0)) begin
+					// a load's own fill with no dirty victim installs the
+					// line and answers DC2 at its last beat's TA, the
+					// operand from the line just read: what E_FILL_INS,
+					// E_S_ACT (e_fillhit), E_S_NEXT and E_S_DONE would do,
+					// 4 clocks sooner.  The install (dw from bo_line, which
+					// takes this beat now) lands as the engine goes idle;
+					// DC1's stale check on dw covers a lookup of that set.
+					logic [127:0] ln;
+					logic  [31:0] op;
+					xres_t        xf;
+					ln = bo_line;
+					if (b_rvalid) ln[127 - 32*b_rbeat -: 32] = b_rdata;
+					op = (e_acc << (8 * e_n)) | take(ln, e_va[3:0], e_n);
+					xf = e_x;
+					xf.hit = 1'b1;
+					xf.way = f_way;
+					dw      <= 1'b1;
+					dw_set  <= f_set;
+					dw_way  <= f_way;
+					dw_be   <= 16'hFFFF;
+					dw_src  <= 2'd1;
+					tw_b    <= 1'b1;
+					tset_b  <= f_set;
+					tway_b  <= f_way;
+					twd_b   <= f_tag;
+					vp_set = f_set; vp_wm[f_way] = 1'b1;
+					vp_lwe = 1'b1; vp_lv = 1'b1; vp_dwe = 1'b1; vp_dv = 1'b0;
+					rrc        <= rrc + 2'd1;
+					e_acc      <= op;
+					e_ldata    <= op;
+					e_x        <= xf;
+					m2.x       <= xf;
+					e_job      <= 1'b0;
+					e_dc2_done <= 1'b1;
+					steal      <= 1'b0;
+					e_st       <= E_IDLE;
+					// synthesis translate_off
+					if (!m2.r.v) begin
+						$display("FAIL: DMU: a discarded job completed without its kill mark");
+						sim_kchk <= 1'b1;
+					end
+					// synthesis translate_on
+				end
+				else if (FAST_STDONE && FAST_STMISS && bo.line && bo.rd && e_ret == E_FILL_INS && !e_kill &&
+				         !e_early && m2.r.mem == M_ST && e_sret == E_S_XL && !m2.split &&
+				         fv == 2'd0 && !bo_err && !bo_tci &&
+				         !(b_rvalid && b_rbeat == bo_pa[3:2] && b_rtci) &&
+				         !(pbe_r && pv_for == 2'd0)) begin
+					// a store's own fill: the line installed and DC2 answered at
+					// the last beat's TA, the store a hit in the way just
+					// installed (what E_FILL_INS, E_S_NEXT and E_S_DONE would
+					// do, 3 clocks sooner).  The install lands as the engine
+					// goes idle, before the store reaches WB; a dirty victim
+					// waits in the push buffer for E_IDLE, as before.
+					xres_t xf;
+					xf = e_x;
+					xf.hit = 1'b1;
+					xf.way = f_way;
+					dw      <= 1'b1;
+					dw_set  <= f_set;
+					dw_way  <= f_way;
+					dw_be   <= 16'hFFFF;
+					dw_src  <= 2'd1;
+					tw_b    <= 1'b1;
+					tset_b  <= f_set;
+					tway_b  <= f_way;
+					twd_b   <= f_tag;
+					vp_set = f_set; vp_wm[f_way] = 1'b1;
+					vp_lwe = 1'b1; vp_lv = 1'b1; vp_dwe = 1'b1; vp_dv = 1'b0;
+					rrc        <= rrc + 2'd1;
+					e_x        <= xf;
+					m2.x       <= xf;
+					e_ldata    <= e_acc;
+					e_job      <= 1'b0;
+					e_dc2_done <= 1'b1;
+					steal      <= 1'b0;
+					e_st       <= E_IDLE;
+					// synthesis translate_off
+					if (!m2.r.v) begin
+						$display("FAIL: DMU: a discarded job completed without its kill mark");
+						sim_kchk <= 1'b1;
+					end
+					// synthesis translate_on
+				end
+				else if (FAST_BUS && bo.line && !bo.rd && e_ret == E_W_DONE && e_wq &&
+				         !(pbe_r && pv_for == 2'd1)) begin
+					// a MOVE16 store's line write, without error: what
+					// E_W_DONE would do, a clock sooner (an early store
+					// keeps its outcome for WB instead)
+					if (e_pre) begin
+						e_pre    <= 1'b0;
+						pre_done <= 1'b1;
+						pre_err  <= 1'b0;
+					end
+					else begin
+						st_rdy_r   <= 1'b1;
+						st_fault_r <= 1'b0;
+						e_wst_done <= 1'b1;
+					end
+					e_st <= E_IDLE;
+				end
 				else if (bo.line || bo.ack != 2'd0) e_st <= e_ret;
 				else begin
 					if (!bo.rd) bo_wd <= bo_wd << (8 * bo_pn);
 					bo_pa   <= bo_pa + {29'd0, bo_pn};
 					bo_left <= bo_left - bo_pn;
-					if (bo_left == bo_pn && bo.rd && e_ret == E_S_BUSD &&
+					if (bo_left == bo_pn && bo.rd && e_ret == E_S_BUSD && !e_kill &&
 					    m2.r.ack == 2'd0 && m2.r.msz != SZ_Q && !m2.split &&
 					    !(pbe_r && pv_for == 2'd0)) begin
 						// a plain single-part read (the uncached VRAM and
@@ -2133,6 +3552,17 @@ always_ff @(posedge clk) begin
 							sim_kchk <= 1'b1;
 						end
 						// synthesis translate_on
+					end
+					else if (FAST_BUS && bo_left == bo_pn && !bo.rd &&
+					         e_ret == E_W_DONE && !m4.split &&
+					         !(pbe_r && pv_for == 2'd1)) begin
+						// a store's last piece, without error: what
+						// E_W_DONE would do, a clock sooner (a split
+						// store, or a push's TEA, still goes there)
+						st_rdy_r   <= 1'b1;
+						st_fault_r <= 1'b0;
+						e_wst_done <= 1'b1;
+						e_st       <= E_IDLE;
 					end
 					else if (bo_left == bo_pn) e_st <= e_ret;
 					else e_breq <= 1'b1;
@@ -2398,7 +3828,53 @@ always_ff @(posedge clk) begin
 		default: e_st <= E_IDLE;
 		endcase
 
+		// the victim's steps of a fill requested from E_IDLE or E_S_ACT, beside the
+		// engine's bus wait: E_FILL's (skip a way a store still holds,
+		// then read the set through the stolen ports), E_FILLW's (the RAMs
+		// register it) and E_FILL_W's (a dirty victim into the push buffer,
+		// the way invalidated).  The engine writes no valid bits, tags or
+		// steal meanwhile (E_BUS_W; E_FILL_INS waits for fv), and DC1 is
+		// held (dm_hold1: the engine is busy on a line).
+		if (!sn_frz && fv != 2'd0) begin
+			case (fv)
+			2'd1:
+				if (store_holds(f_set, f_way, m3, m4))
+					f_way <= f_way + 2'd1;  // that line belongs to a store
+				else begin
+					steal  <= 1'b1;
+					st_set <= f_set;
+					tset_b <= f_set;
+					fv     <= 2'd2;
+				end
+			2'd2: fv <= 2'd3;
+			default: begin
+				if (lve_q[f_way] && ld_q[f_way]) begin  // (ld_ra, lv_ra: f_set)
+					pv_v     <= 1'b1;
+					pv_line  <= dq_w;
+					pv_lpa   <= {tq_b[f_way], f_set};
+					pv_dirty <= 1'b1;
+					pv_tln   <= f_way;
+					pv_lock  <= 1'b0;
+					pv_for   <= 2'd0;
+				end
+				vp_set = f_set; vp_wm[f_way] = 1'b1;
+				vp_lwe = 1'b1; vp_lv = 1'b0; vp_dwe = 1'b1; vp_dv = 1'b0;
+				fv <= 2'd0;
+			end
+			endcase
+		end
+
 		if ((e_st == E_SP_W || e_st == E_SP_2) && dw && dw_set == st_set) sp_dw <= 1'b1;
+
+		// a job set up in EX whose store did not arrive in WB valid (an
+		// exception, suppressed, killed as it moved): dropped unasked,
+		// frozen or not (the store leaves WB at once then)
+		if (e_exw && !exw_ok) begin
+			e_exw  <= 1'b0;
+			e_breq <= 1'b0;
+			e_wq   <= 1'b0;
+			e_st   <= E_IDLE;
+		end
 
 		if (kill_now) begin
 			// a kill comes with the WB uop leaving (or WB empty): every
@@ -2408,8 +3884,9 @@ always_ff @(posedge clk) begin
 			m3.r.v <= 1'b0;
 			m4.r.v <= 1'b0;
 			e_dc2_done <= 1'b0;
-			if (e_st != E_IDLE) e_kill <= 1'b1;
-			if (e_st == E_IDLE) e_job <= 1'b0;
+			m1_n   <= 1'b0;
+			if (e_st != E_IDLE || ap_take) e_kill <= 1'b1;
+			if (e_st == E_IDLE && !ap_take) e_job <= 1'b0;
 		end
 
 		//--------------------------------------------------------------
@@ -2504,6 +3981,11 @@ always_ff @(posedge clk) begin
 		// set is the untranslated page offset; a lost hit sends the access
 		// to the engine, which looks the line up again)
 		if (vp_lwe && !vp_lv && (|vp_wm) && adv_dc1 && m1.a[CSH:4] == vp_set) m2.x.hit <= 1'b0;
+		if (vp_lwe && (|vp_wm) && m1_n && (vp_set == m1.a[CSH:4] || vp_set == m1_set1)) sp_bad <= 1'b1;
+		if (vp_lwe && (|vp_wm) && m1_n && adv_dc1 && (vp_set == m1.a[CSH:4] || vp_set == m1_set1)) begin
+			m2.fast <= 1'b0; m2.sfast <= 1'b0; m2_st2 <= 1'b0;
+			m2.x.hit <= 1'b0; m2.x1.hit <= 1'b0;
+		end
 		if (vp_lwe && !vp_lv) begin
 			for (int j = 0; j < 4; j++) if (vp_wm[j]) begin
 				if (!adv_dc1) begin
@@ -2578,15 +4060,15 @@ assign tw_busy = (e_st == E_TW_START) || (e_st == E_TW_DESC) || (e_st == E_TW_DE
 
 // DC2 answer
 // once the engine has taken the DC2 uop, only its completion releases it
-assign dc2_rdy = !m2.r.v || e_dc2_done || s1_rep || (!e_job && (fast_now || st_simple));
-assign ldata   = e_dc2_done ? e_ldata : fast_data;
+assign dc2_rdy = !m2.r.v || e_dc2_done || ans_now || est_ans || s1_rep || (!e_job && (fast_now || st_simple));
+assign ldata   = e_dc2_done ? e_ldata : ans_now ? ans_op : fast_data;
 // for AG's capture of a load into a base or index (a short path): the long
 // word of the line the address points at -- the operand itself for an
 // aligned long or an even word (in the low half), else not offered
 wire [31:0] al_word = dq2[63:32];
-assign ldata_al  = e_dc2_done ? e_ldata :
+assign ldata_al  = e_dc2_done ? e_ldata : ans_now ? ans_op :
                    (m2.r.msz == SZ_W) ? {16'd0, m2.r.a[1] ? al_word[15:0] : al_word[31:16]} : al_word;
-assign ldata_alv = e_dc2_done ||
+assign ldata_alv = e_dc2_done || ans_now ||
                    (m2.r.msz == SZ_L && m2.r.a[1:0] == 2'd0) ||
                    (m2.r.msz == SZ_W && !m2.r.a[0]);
 assign fault   = (e_dc2_done && e_flt) || s1_rep;
@@ -2601,6 +4083,7 @@ wire  [7:0] lse_q = lse[lv_ra];
 assign lve_q = lse_q[3:0];
 always_comb
 	lv_ra = (sn_ph == SN_B)                            ? sn_pa[CSH:4] :
+	        (FAST_SSTART && FAST_STMISS && e_st == E_IDLE) ? m2.r.a[CSH:4] :
 	        (e_st == E_SP_2)                           ? CSB'(m2.r.a[CSH:4] + 1'd1) :
 	        (e_st == E_S_XL2 || e_st == E_S_ACT ||
 	         e_st == E_W_PART)                         ? e_va[CSH:4] :
@@ -2613,7 +4096,7 @@ end
 // synthesis translate_off
 // the copies against the flip-flop model (after reset's sweep)
 always_ff @(posedge clk)
-	if (nreset && !clr_rst && (lvd_q != lv[m1.a[CSH:4]] || lve_q != lv[lv_ra])) begin
+	if (nreset && !clr_rst && (lvd_q != lv[m1_se] || lve_q != lv[lv_ra])) begin
 		$display("FAIL: dmu: valid RAM %b/%b, model %b/%b (sets %0d %0d)",
 		         lvd_q, lve_q, lv[m1.a[CSH:4]], lv[lv_ra], m1.a[CSH:4], lv_ra);
 		$finish;
@@ -2640,6 +4123,6 @@ always_comb begin
 	default:                                        dbg_ecls = 3'd7;
 	endcase
 end
-assign dbg_perf = {pe_mmu, pe_vram, m4.r.v && !adv_wb, m2.r.v && !adv_dc2, dbg_ecls};
+assign dbg_perf = {fast_wait, pe_mmu, pe_vram, m4.r.v && !adv_wb, m2.r.v && !adv_dc2, dbg_ecls};
 
 endmodule

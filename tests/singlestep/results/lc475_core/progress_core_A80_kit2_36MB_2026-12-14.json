@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "boots": 1,
+  "suites": [
+    {
+      "suite": "cpu",
+      "state": "done",
+      "last_step": 0,
+      "bytes": 0,
+      "hangs": 0
+    },
+    {
+      "suite": "fpu",
+      "state": "done",
+      "last_step": 0,
+      "bytes": 0,
+      "hangs": 0
+    },
+    {
+      "suite": "saverestore",
+      "state": "done",
+      "last_step": 0,
+      "bytes": 0,
+      "hangs": 0
+    },
+    {
+      "suite": "timing",
+      "state": "done",
+      "last_step": 0,
+      "bytes": 0,
+      "hangs": 0
+    },
+    {
+      "suite": "integration",
+      "state": "done",
+      "last_step": 0,
+      "bytes": 0,
+      "hangs": 0
+    },
+    {
+      "suite": "mmu_full",
+      "state": "done",
+      "last_step": 23,
+      "bytes": 24524,
+      "hangs": 0
+    },
+    {
+      "suite": "hw",
+      "state": "done",
+      "last_step": 278,
+      "bytes": 20213,
+      "hangs": 0
+    }
+  ]
+}

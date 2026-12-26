@@ -31,6 +31,12 @@ module ap68040_backend
 	parameter bit         EARLY_RES = 1,
 	parameter bit         SKID      = 1,      // the skid register in front of AG
 	parameter int         DIV_STEPS = 2,      // divide steps per cycle
+	// Instructions complete no closer together than the MC68040's documented
+	// clocks (ap68040_pkg um_clocks, MC68040UM section 10).  0: off.
+	parameter bit         PACE = 0,
+	// A jump whose target AG forms (JMP, JSR through a register) turns the
+	// front end round as it leaves AG, not at EX (AGR).  0: off.
+	parameter bit         AGR       = 1,
 	parameter bit         DUAL      = 1       // the second slot (ap68040_pkg s1_t)
 )(
 	input  logic        clk,
@@ -42,9 +48,12 @@ module ap68040_backend
 	input  s1_t         in_s,           // ... and the second slot beside it
 	output logic        in_rdy,
 
-	// redirect of the front end (registered)
+	// redirect of the front end (registered, except a wrong guess leaving
+	// EX: ex_go, in the clock it leaves)
 	output logic        redir_v,
 	output logic [31:0] redir_pc,
+	output logic        redir_br,       // ... a wrong branch or jump guess leaving EX
+	                                    // (ex_early: no mode change, no exception)
 	output logic        flush,          // kill everything younger than WB
 	output logic        fe_flush,       // the front end's flush (D1, D2)
 	output logic        ras_rv,         // D1's return stack to restore with it
@@ -86,7 +95,7 @@ module ap68040_backend
 	output logic  [3:0] pst_st,         // the present status otherwise
 	output logic        irq_pending,    // IPEND: a request beats the mask
 	output logic        bht_we,         // Bcc history training (decode's table)
-	output logic  [7:0] bht_wa,
+	output logic  [9:0] bht_wa,
 	output logic        bht_dis,        // ... the branch went against the static rule
 	output logic        lp_we,          // loop exit training (decode's table)
 	output logic [11:0] lp_wa,
@@ -153,6 +162,16 @@ module ap68040_backend
 	output logic        dbg_retire2,    // ... and a second instruction (the second slot)
 	output logic        halted,
 	output logic [255:0] dbg_trap,      // last F-line / illegal trap (diag)
+	// observation only: an exception taken from WB other than A-line, TRAP #n
+	// and the refetches (interrupts and trace never come from WB):
+	// {strobe, vector, format, SR before, PC stacked, fault address}
+	output logic  [92:0] dbg_xev,
+	// observation only, for perf counters: [0] a conditional branch (Bcc,
+	// DBcc) leaves EX, [1] the same guessed wrong, [2] any other branch,
+	// jump or return leaves EX guessed wrong, [3] the pacer holds EX this
+	// clock, [4] AG holds this clock for a register an older uop writes
+	output logic   [4:0] dbg_bp,
+	output logic        dbg_restart,
 	output logic        fetch_stop      // no new instruction fetches: stopped
                                         // (STOP) or halted
 );
@@ -207,6 +226,11 @@ logic  [4:0] wb_ccr;          // CCR after this uop
 logic        wb_dwe;          // result register write (after EX kills)
 logic [31:0] wb_upd_val, wb_upd2_val;
 logic        wb_redir;        // the uop redirects the front end
+// the front end's redirect as registered (the outputs add ex_go: see there)
+logic        redir_v_q, fe_flush_q, ras_rv_q;
+logic [31:0] redir_pc_q;
+logic  [2:0] ras_rtp_q;
+logic  [3:0] ras_rn_q;
 logic [31:0] wb_redir_pc;
 logic  [7:0] wb_exc;          // exception vector, 0 none
 logic        wb_exc_pcv;      // the frame PC is wb_exc_pc (odd change of flow)
@@ -293,6 +317,7 @@ assign dfc  = dfc_r;
 // stall / advance (bubbles collapse: a stage moves into an empty one)
 //--------------------------------------------------------------------------
 logic wb_hold, ex_hold, dc2_hold, ag_hold;
+logic pace_hold;
 logic dbf_hold;
 logic stall_wb, stall_ex, stall_dc2, stall_dc1, stall_ag;
 
@@ -330,7 +355,15 @@ s1_t         ain_s;
 assign ain_u   = sk_v ? sk_u : in_u;
 assign ain_s   = sk_v ? sk_s : in_s;
 // (without the skid the sequencer's pop waits for AG: the stall chain)
-assign in_rdy  = (SKID ? !sk_v : !stall_ag) && !flush && !stopped && !eredir_pend && !exc_pend;
+// (in the last cycle of an exception entry's back-file writes the uop
+// offered is the routine's first: AG loads it as the last write lands, and
+// reads its operands in the next cycle)
+wire   xw_last = (xw_ph == 3'd3 && !xi_f7) || (xw_ph == 3'd5);
+// WB already killed the younger stages. After an EX redirect D2 can
+// supply the target during the registered flush unless WB redirected again.
+wire restart_ag = !SKID && flush && eredir_pend && !fe_flush_q;
+assign in_rdy  = (SKID ? !sk_v : !stall_ag) && ((!flush && !eredir_pend) || restart_ag) && !stopped &&
+                 !(exc_pend && !xw_last) && !agr_q;
 // (the back-file writes of the routine's operands take several cycles
 // after the flush: the sequencer must not issue from the old stream, which
 // the fetch queue still holds, before exc_go)
@@ -636,7 +669,7 @@ wire        bht_agree = (ex_taken == ex_u.bst);
 logic       bht_we_q;
 always_ff @(posedge clk) begin
 	bht_we_q <= nreset && adv_ex && ex_u.op == OP_BCC && ex_u.br == BR_COND;
-	bht_wa   <= ex_u.pc[8:1];
+	bht_wa   <= ex_u.pc[10:1];
 	bht_dis  <= !bht_agree;
 end
 assign bht_we = bht_we_q && !flush;
@@ -650,7 +683,13 @@ always_ff @(posedge clk) begin
 	lp_mp   <= ex_mispred;
 end
 assign lp_we = lp_we_q && !flush;
-assign dm_noalloc = (ag_u.mfc == MFC_SUP) && !ag_m1;
+// Exception stacking, RTE's unstacking and the vector fetch are ordinary
+// data accesses: on a miss they fill the line as any other (MC68040UM
+// gives the data cache no exception for them).  The donor answered a miss
+// from the bus and left the line out of the cache (MFC_SUP && !ag_m1), so
+// a frame on a stack line not yet cached cost a bus cycle a word, written
+// and read back, at every exception.
+assign dm_noalloc = 1'b0;
 // A level-7 interrupt's handler fetch (the routine's last uop: the vector
 // read, cond 15, a branch to the loaded address) reads past the data
 // cache: a system's NMI monitor answers that read itself (the Amiga's
@@ -776,7 +815,8 @@ end endgenerate
 // operand stays off the stall path, and the exception goes a cycle later)
 assign ex_hold = (ex_v && ex_is_md && !md_z && !ex_fault && !md_done && !md_fin) ||
                  (ex_v && ex_slow && !ex_ph) ||
-                 (ex_v && ex_is_fp && !ex_fault && ex_u.exc == 8'd0 && fp_hold) || dbf_hold;
+                 (ex_v && ex_is_fp && !ex_fault && ex_u.exc == 8'd0 && fp_hold) || dbf_hold ||
+                 pace_hold;
 
 // DBcc period floor (the dbcc_floor input): a taken DBcc leaving EX loads
 // the counter with floor-1, and a DBcc in EX waits while it is nonzero, so
@@ -1055,7 +1095,7 @@ function automatic logic is_slow(input logic [6:0] op);
 	case (op)
 		OP_ASL, OP_ASR, OP_LSL, OP_LSR, OP_ROL, OP_ROR, OP_ROXL, OP_ROXR,
 		OP_ABCD, OP_SBCD, OP_NBCD, OP_PACK, OP_UNPK, OP_BF, OP_CHK2B,
-		OP_SPR, OP_SRLOG, OP_RTE, OP_RTEF, OP_IACKV, OP_MISC: is_slow = 1'b1;
+		OP_SPR, OP_SRLOG, OP_RTE, OP_IACKV, OP_MISC: is_slow = 1'b1;
 		default: is_slow = 1'b0;
 	endcase
 endfunction
@@ -1170,6 +1210,28 @@ always_comb begin
 		end
 		OP_TRAPCC: if (alu_trap) xf.xvec = 8'd7;
 		OP_CHK:    if (alu_trap) xf.xvec = 8'd6;
+		OP_RTEF: begin
+			// (one cycle: RTE's SP update in AG waits for this frame length)
+			// Format 4 is recognized only by the LC040.
+			xf.flags = ccr_f;
+			if (ex_u.cond[0]) begin
+				// FRESTORE header (FPU in reset state): only a NULL frame
+				// (version byte $00) is compatible, anything else is a
+				// format error at the FRESTORE
+				xf.res = ex_av;
+				if (ex_av[31:24] != 8'd0) xf.xvec = 8'd14;
+			end
+			else case (ex_av[15:12])
+				4'h0, 4'h1: xf.res = 32'd8;
+				4'h2, 4'h3: xf.res = 32'd12;
+				4'h4: begin
+                    xf.res = HAS_FPU ? 32'd0 : 32'd16;
+                    if (HAS_FPU) xf.xvec = 14;
+                end
+				4'h7:       xf.res = 32'd60;
+				default: begin xf.res = 32'd0; xf.xvec = 8'd14; end
+			endcase
+		end
 		OP_CCRLOG: xf.res = ex_bv;
 		OP_SPW:    xf.res = ex_av;
 		OP_LATCH:  xf.res = ex_av;
@@ -1275,27 +1337,6 @@ always_comb begin
 				xs.res = vbr_r + {22'd0, v, 2'b00};         // vector address
 			end
 		end
-		OP_RTEF: begin
-			// Format 4 is recognized only by the LC040.
-			xs.flags = ccr_f;
-			if (ex_u.cond[0]) begin
-				// FRESTORE header (FPU in reset state): only a NULL frame
-				// (version byte $00) is compatible, anything else is a
-				// format error at the FRESTORE
-				xs.res = ex_av;
-				if (ex_av[31:24] != 8'd0) xs.xvec = 8'd14;
-			end
-			else case (ex_av[15:12])
-				4'h0, 4'h1: xs.res = 32'd8;
-				4'h2, 4'h3: xs.res = 32'd12;
-				4'h4: begin
-                    xs.res = HAS_FPU ? 32'd0 : 32'd16;
-                    if (HAS_FPU) xs.xvec = 14;
-                end
-				4'h7:       xs.res = 32'd60;
-				default: begin xs.res = 32'd0; xs.xvec = 8'd14; end
-			endcase
-		end
 		OP_RTE: begin
 			xs.sr_new = ex_av[15:0] & SR_MASK;
 			xs.sr_we  = 1'b1;
@@ -1396,23 +1437,116 @@ wire [31:0] ex_next    = ex_taken ? ex_target : ex_npc;
 wire        ex_mispred = ex_br && ((ex_taken != ex_u.pred) ||
                                    (ex_taken && ex_u.pred && ex_target != ex_u.target));
 // a mispredicted branch that WB will redirect for no other reason turns
-// the front end round as it leaves EX, a cycle early; the stages behind it
-// still go at WB (the front end is not flushed again), and AG takes
-// nothing in between
+// the front end round as it leaves EX (ex_go, in that clock: the redirect
+// outputs are not registered for it); the stages behind it still go at WB
+// (the front end is not flushed again), and AG takes nothing in between
 logic       eredir_pend, wb_eredir;
 wire        ex_early = ex_mispred && !ex_u.ser && !ex_sr_we &&
                        !(ex_u.last && (smc_pend || ex_smc)) && (ex_u.exc == 8'd0) &&
                        !ex_fault && (ex_xvec == 8'd0) && !ex_odd && !kill_now && !flush;
+wire        ex_go    = adv_ex && ex_early;
+// an RTE whose return AG already fetched (AGR) keeps that fetch when it
+// changes nothing the uops behind it were built with: the SR's system byte
+// (S and M choose A7 at decode, S the privilege and the fetch's space, T
+// the trace, I2-I0 what an interrupt check behind it reads) stays as it is,
+// and only the CCR is restored.  Otherwise WB refetches, as for any SR write.
+wire        rte_keep = AGR && (ex_u.op == OP_RTE) && ex_u.pred && !ex_mispred &&
+                       !rte_fmt1 && !rte_fmt7 && !ex_u.ser &&
+                       (ex_sr_new[15:8] == sr_r[15:8]) && !(wb_v && wb_sr_we);
+
+// AGR: the jump AG can see.  JMP's target is AG's own address (BR_EA);
+// JSR's second uop jumps to the scratch register the first wrote in AG
+// (BR_B from a register), which AG reads.  MC68040UM 10-20/10-21: JMP and
+// JSR (An) 2L + 1, the target formed in <ea> calculate.  A jump the front
+// end did not predict turns it round as it leaves AG: the target goes to
+// the fetch, the uop goes on marked predicted to that target, and the
+// uops behind it (the one AG would take now, and the next clock's, before
+// the front end's flush lands) are dropped.  It is only a prediction: EX
+// still compares the target it forms and redirects if they differ, and an
+// older redirect (EX, WB) in the same clock or later overrides it (EX's in
+// the same clock goes to the fetch unregistered: AG's is not made then).  An odd
+// target is left to EX (the address error).  The return stack goes back
+// to what the jump left (every uop carries D1's snapshot).
+// RTE's last uop jumps to the PC its second uop loaded (B, the scratch
+// register T2): AG reads it once no older uop is still to write it.  Only a
+// format $0 or $2 frame (a throwaway $1 jumps back to the RTE, a $7 one
+// continues a move), and see rte_keep for when WB keeps the fetch.
+logic       agr_q;             // the clock after an AG redirect
+wire [31:0] agr_tgt = (ag_u.br == BR_EA) ? ag_maddr : ag_b;
+wire        agr_go  = AGR && adv_ag && ag_u.last && !ag_u.pred && !ag_s.v &&
+                      (ag_u.exc == 8'd0) && ag_u.ras.v &&
+                      ((ag_u.op == OP_MOV &&
+                        ((ag_u.br == BR_EA && ag_u.ag) ||
+                         (ag_u.br == BR_B && ag_u.b_src == OS_REG && !ag_u.b_upd))) ||
+                       (ag_u.op == OP_RTE && ag_u.b_src == OS_REG && !ag_u.b_upd &&
+                        !pend_w(ag_u.b_reg) && !rte_fmt1 && !rte_fmt7)) &&
+                      !agr_tgt[0] && !ag_snref && !ag_cancel && !ag_cm && !ex_go &&
+                      !flush && !kill_now && !eredir_pend && !exc_pend && !stopped && !halted;
+always_ff @(posedge clk) agr_q <= nreset && agr_go;
+
+// The pacer (PACE).  pace_cnt is the number of clocks since the previous
+// instruction's last uop left EX (1 in the clock after).  An instruction's
+// last uop waits in EX until that count reaches the instruction's
+// documented time, uop.tmin, so instructions complete at least that far
+// apart.  It is a floor: time the instruction spent anyway -- its own uops,
+// a cache miss, the refill after a redirect -- counts towards it, and an
+// instruction with no figure (tmin 0) is not held.  The hold commits
+// nothing (as the multiply/divide and DBcc holds): results are written on
+// adv_ex only, and a flush clears ex_v.
+// A taken Bcc and a DBcc that loops take a clock less than tmin (2 and 3:
+// MC68040UM 10.5), decided by the branch's real outcome in EX.
+// An instruction that redirects the front end as it leaves (a mispredicted
+// branch, a jump the front end could not follow, a serializing
+// instruction) is not held: the refill behind it is longer than its figure,
+// and holding it first would add to that.
+logic [5:0] pace_cnt;
+// (perf strobes, dbg_bp: a true conditional is a Bcc whose figure is 3 or
+// a DBcc, as pace_br; BRA and BSR count with the other branches)
+wire        pf_cond  = (ex_u.br == BR_COND) && ((ex_u.op == OP_BCC && ex_u.tmin == 6'd3) || ex_u.op == OP_DBCC);
+assign dbg_bp = {ag_interlock && !stall_dc1,
+                 pace_hold && ex_v,
+                 adv_ex && ex_br && ex_mispred && !pf_cond,
+                 adv_ex && pf_cond && ex_mispred,
+                 adv_ex && pf_cond};
+
+assign dbg_restart = restart_ag && in_rdy && in_v;
+// synthesis translate_off
+logic [31:0] restart_pc;
+always_ff @(posedge clk) begin
+	if (ex_go) restart_pc <= ex_next;
+	if (nreset && dbg_restart &&
+	    (ag_v || dc1_v || dc2_v || ex_v || wb_v || kill_now ||
+	     !in_u.first || in_u.pc != restart_pc))
+		$fatal(1, "Invalid AG restart at %h, expected %h", in_u.pc, restart_pc);
+end
+// synthesis translate_on
+// (BRA and BSR reach EX as a Bcc that is always taken: their figure, 2,
+// has no shorter case -- only a true Bcc's 3 and a DBcc's 4 do)
+wire        pace_br   = (ex_u.br == BR_COND) && ((ex_u.op == OP_BCC && ex_u.tmin == 6'd3) || ex_u.op == OP_DBCC);
+wire  [5:0] pace_lo   = pace_br ? ex_u.tmin - 6'd1 : ex_u.tmin;
+wire        pace_tgt  = PACE && ex_v && ex_u.last && !ex_fault && (ex_u.exc == 8'd0) &&
+                        (ex_u.tmin != 6'd0) &&
+                        !ex_mispred && !ex_u.ser && !ex_sr_we;
+assign pace_hold = pace_tgt && ((pace_cnt < pace_lo) ||
+                                (pace_br && !ex_taken && (pace_cnt < ex_u.tmin)));
+always_ff @(posedge clk) begin
+	if (!nreset || kill_now)           pace_cnt <= 6'd1;
+	else if (adv_ex && ex_u.last)      pace_cnt <= 6'd1;
+	else if (pace_cnt != 6'd63)        pace_cnt <= pace_cnt + 6'd1;
+end
 
 // a change of flow to an odd address is an address error at the
 // instruction (format $2, the address with A0 cleared), before any of its
 // side effects -- the BSR/JSR push, the RTS/RTR pop -- except that RTE has
 // committed its SR and RTR its CCR.  Bcc and DBcc validate their target
 // taken or not (DBcc before its condition: Dn is left untouched).
-// The frame PC follows gencpu, as the cputest 68040 AE group records it:
-// the instruction, except JMP (opcode + 2; + 6 for the indexed modes), JSR
-// (the odd target: the fault is the fetch there) and the handler fetch of
-// an exception (the vector offset, without VBR).
+// The frame PC is the instruction, except the handler fetch of an exception
+// (the vector offset, without VBR).  A real LC 475 (68LC040) stacks the
+// instruction's own address for JMP in (An), (d16,An), (d8,An,Xn) and
+// (d16,PC) and for JSR (A0) and (d16,PC), where gencpu and the cputest
+// 68040 AE group have JMP opcode + 2 (+ 6 for the indexed modes) and JSR
+// the odd target.  The other modes follow these until silicon says
+// otherwise.
 // (Bcc/DBcc: the decoded target, so the check does not wait for the ALU
 // result that decides taken -- that path ends in the register file write
 // enable.  Every other change of flow is unconditional or an FPU one.)
@@ -1429,13 +1563,7 @@ wire        ex_odd  = ex_br && (ex_bdb ? ex_u.target[0] :
 logic [31:0] ex_odd_pc;
 always_comb begin
 	ex_odd_pc = ex_u.pc;
-	if (ex_u.br == BR_EA)
-		ex_odd_pc = ex_u.pc + (((ex_u.imm_b[5:3] == 3'd6) ||
-		                        (ex_u.imm_b[5:0] == 6'o73)) ? 32'd6 : 32'd2);
-	else if ((ex_u.br == BR_B && ex_u.op == OP_MOV) ||
-	         (ex_u.br == BR_IMM && ex_u.op == OP_MOV && ex_u.imm_b[15:6] == 10'b0100_1110_10))
-		ex_odd_pc = ex_otgt;                 // JSR (JSR_K: the opword in B)
-	else if (ex_u.br == BR_A && ex_u.op == OP_MOV && ex_u.cond == 4'hF)
+	if (ex_u.br == BR_A && ex_u.op == OP_MOV && ex_u.cond == 4'hF)
 		ex_odd_pc = ex_ea - vbr_r;
 end
 
@@ -1781,6 +1909,9 @@ always_ff @(posedge clk) begin
 		end
 	end
 end
+wire xev_go = adv_wb && wb_is_exc && !wb_refetch && !dbl_fault && !halted &&
+              (wb_exc != 8'd10) && !(wb_exc >= 8'd32 && wb_exc < 8'd48) && (wb_exc != EXC_SNR);
+assign dbg_xev = {xev_go, x_vec, x_fmt, x_osr, x_pc, x_addr};
 assign dbg_trap = {96'd0,
                    tr_hpc,
                    32'd0,
@@ -1798,6 +1929,15 @@ always_comb begin
 end
 
 // the return stack after the instruction at WB
+// D1's return stack as the last completed instruction left it.  The uops
+// of an exception's routine carry no snapshot (they come from no decode),
+// so its redirect to the handler restored nothing: the calls and returns
+// D1 had decoded past the trapping instruction, and from the stale queue
+// during the routine, stayed counted, and every return to a frame open at
+// the exception was mispredicted.  A redirect without a snapshot restores
+// this.
+logic       cr_v;
+logic [6:0] cr_s;
 function automatic logic [6:0] ras_after(input ras_snap_t r);
 	case (r.k)
 		2'd1:    ras_after = {r.tp + 3'd1, (r.n == 4'd8) ? 4'd8 : r.n + 4'd1};
@@ -1805,6 +1945,18 @@ function automatic logic [6:0] ras_after(input ras_snap_t r);
 		default: ras_after = {r.tp, r.n};
 	endcase
 endfunction
+
+// The front end's redirect: a wrong guess leaving EX (ex_go) goes to the
+// fetch, D1 and D2 in the clock it leaves, ahead of anything registered the
+// clock before (an AG redirect then was on its wrong path).  Its registered
+// effects stay: eredir_pend, wb_eredir, and WB's kill of the stages behind.
+assign redir_v  = ex_go || redir_v_q;
+assign redir_pc = ex_go ? ex_next : redir_pc_q;
+assign redir_br = ex_go;
+assign fe_flush = ex_go || fe_flush_q;
+assign ras_rv   = ex_go ? (ex_u.ras.v || cr_v) : ras_rv_q;
+assign {ras_rtp, ras_rn} = !ex_go ? {ras_rtp_q, ras_rn_q} :
+                           ex_u.ras.v ? ras_after(ex_u.ras) : cr_s;
 
 always_ff @(posedge clk) begin
 	// (AG's uop PC and the continued MOVEM's PC as they will be: their
@@ -1815,11 +1967,11 @@ always_ff @(posedge clk) begin
 	ag_ld  = 1'b0;
 	cm_wr  = 1'b0;
 	cm_rst = 1'b0;
-	redir_v <= 1'b0;
-	ras_rv  <= 1'b0;
+	redir_v_q <= 1'b0;
+	ras_rv_q  <= 1'b0;
 	exc_go  <= 1'b0;
 	flush   <= 1'b0;
-	fe_flush <= 1'b0;
+	fe_flush_q <= 1'b0;
 	ucond_v <= 1'b0;
 	dbg_retire <= 1'b0;
 	dbg_retire2 <= 1'b0;
@@ -1892,9 +2044,11 @@ always_ff @(posedge clk) begin
 		exc_kind <= EK_RESET;
 		exc_l7   <= 1'b0;
 		exc_ssp <= R_ISP;
-		redir_pc <= 32'd0;
-		ras_rtp <= '0;
-		ras_rn <= '0;
+		redir_pc_q <= 32'd0;
+		ras_rtp_q <= '0;
+		ras_rn_q <= '0;
+		cr_v <= 1'b0;
+		cr_s <= '0;
 	end
 	else begin
 		//------------------------------------------------------------------
@@ -1949,6 +2103,15 @@ dc1_a1  <= ag_s.agop ? ag1_val :
 			dc1_ee  <= ag_ee && !ag_snref && !ag_cancel;
 			dc1_er  <= ag_er;
 			dc1_ea  <= ag_u.ag ? ag_maddr : 32'd0;
+			if (agr_go) begin
+				dc1_u.pred   <= 1'b1;
+				dc1_u.target <= agr_tgt;
+				fe_flush_q     <= 1'b1;
+				redir_v_q      <= 1'b1;
+				redir_pc_q     <= agr_tgt;
+				ras_rv_q       <= 1'b1;
+				{ras_rtp_q, ras_rn_q} <= ras_after(ag_u.ras);
+			end
 			dc1_upd <= ag_updv;
 			dc1_upd2 <= ag_u2v;
 		end
@@ -2071,23 +2234,18 @@ dc1_a1  <= ag_s.agop ? ag1_val :
 			// (a store from a uop before the last one -- MOVEM, a bit
 			// field, CAS2 -- defers the refetch to the instruction's end:
 			// redirecting there would drop the instruction's remaining uops)
-			wb_redir    <= ex_mispred || ex_u.ser || ex_sr_we ||
+			wb_redir    <= ex_mispred || ex_u.ser || (ex_sr_we && !rte_keep) ||
 			               (ex_u.last && (smc_pend || ex_smc)) ||
 			               // (the second slot's load runs again, alone)
 			               (ex_s.v && ex1_flt);
 			wb_eredir   <= ex_early;
-			// (the return stack to restore is read only with ras_rv, which
+			// (the return stack to restore is read only with ras_rv_q, which
 			// pulses with a redirect: it is loaded every advance, so the
 			// late early-redirect decision is not its enable; WB's later
 			// loads take precedence)
-			{ras_rtp, ras_rn} <= ras_after(ex_u.ras);
-			if (ex_early) begin
-				fe_flush    <= 1'b1;
-				redir_v     <= 1'b1;
-				redir_pc    <= ex_next;
-				ras_rv      <= ex_u.ras.v;
-				eredir_pend <= 1'b1;
-			end
+			if (!agr_go || ex_early) {ras_rtp_q, ras_rn_q} <= ras_after(ex_u.ras);
+			// (the front end itself was redirected in this clock: ex_go)
+			if (ex_early) eredir_pend <= 1'b1;
 			if (ex_u.last) smc_pend <= 1'b0;
 			else if (ex_smc) smc_pend <= 1'b1;
 			// where execution continues, predicted correctly or not
@@ -2173,6 +2331,9 @@ dc1_a1  <= ag_s.agop ? ag1_val :
 				wb1_ccr <= (alu1_flags & ex_s.ccr_we) | (c0 & ~ex_s.ccr_we);
 				if (ex_u.exc == 8'd0 && !ex_fault)
 					ccr_f <= (DUAL && ex_s.v && !ex1_flt) ? ((alu1_flags & ex_s.ccr_we) | (c0 & ~ex_s.ccr_we)) : c0;
+				// (an RTE that keeps the fetch: the uops behind it see its
+				// CCR here, as WB's refetch would have given them)
+				if (rte_keep) ccr_f <= ex_sr_new[4:0];
 			end
 			if (ex_u.op == OP_MDHI)  md_hiin  <= ex_av;
 			if (ex_u.op == OP_LATCH || (ex_u.op == OP_IACKV && !ex_u.cond[0])) ex_latch <= ex_av;
@@ -2248,17 +2409,21 @@ dc1_a1  <= ag_s.agop ? ag1_val :
 			if (wb_redir) begin
 				flush    <= 1'b1;
 				if (!wb_eredir) begin
-					fe_flush <= 1'b1;
-					redir_v  <= 1'b1;
-					redir_pc <= wb_redir_pc;
-					ras_rv   <= wb_u.ras.v;
-					{ras_rtp, ras_rn} <= ras_after(wb_u.ras);
+					fe_flush_q <= 1'b1;
+					redir_v_q  <= 1'b1;
+					redir_pc_q <= wb_redir_pc;
+					ras_rv_q   <= wb_u.ras.v || cr_v;
+					{ras_rtp_q, ras_rn_q} <= wb_u.ras.v ? ras_after(wb_u.ras) : cr_s;
 				end
 				// the front file restarts from the back one (fv cleared below)
 				ccr_f <= wb_sr_we ? wb_sr_new[4:0] : wb_ccr;
 			end
 			if (wb_bound) trace_defer <= 1'b0;
 			if (wb_bound) rt_armed <= 1'b0;
+			if (wb_bound && wb_u.ras.v) begin
+				cr_v <= 1'b1;
+				cr_s <= ras_after(wb_u.ras);
+			end
 			if (wb_bound) begin
 				// RTE of a format $7 frame with CM arms the continuation of
 				// the MOVEM it returns to; any other instruction ends it
@@ -2271,11 +2436,11 @@ dc1_a1  <= ag_s.agop ? ag1_val :
 		end
 		if (wb_refetch) begin
 			flush    <= 1'b1;
-			fe_flush <= 1'b1;
-			redir_v  <= 1'b1;
-			redir_pc <= wb_u.pc;
-			ras_rv   <= wb_u.ras.v;
-			{ras_rtp, ras_rn} <= {wb_u.ras.tp, wb_u.ras.n};
+			fe_flush_q <= 1'b1;
+			redir_v_q  <= 1'b1;
+			redir_pc_q <= wb_u.pc;
+			ras_rv_q   <= wb_u.ras.v;
+			{ras_rtp_q, ras_rn_q} <= {wb_u.ras.tp, wb_u.ras.n};
 			ccr_f    <= ccr_b;
 			rt_armed <= 1'b1;
 			rt_pc    <= wb_u.pc;
@@ -2295,9 +2460,9 @@ dc1_a1  <= ag_s.agop ? ag1_val :
 			smc_pend <= 1'b0;
 			vw = {x_fmt, 2'b00, x_vec, 2'b00};
 			flush    <= 1'b1;
-			fe_flush <= 1'b1;
-			redir_v  <= 1'b0;
-			ras_rv   <= 1'b0;
+			fe_flush_q <= 1'b1;
+			redir_v_q  <= 1'b0;
+			ras_rv_q   <= 1'b0;
 			xw_ph    <= 3'd1;          // T8-T13 (and T5-T7) first, then exc_go
 			xi_f7    <= (x_fmt == 4'h7 || x_fmt == 4'h4);
 			exc_kind <= x_kind;
@@ -2334,13 +2499,15 @@ dc1_a1  <= ag_s.agop ? ag1_val :
 		end
 
 		// exception entry, continued: three cycles of back-file writes
-		// (five for a format $7 frame)
+		// (five for a format $7 frame).  The routine starts two cycles
+		// before the last: the sequencer takes exc_go, emits the routine's
+		// first uop in the last write cycle, and AG takes it (in_rdy waits
+		// for exc_pend to clear) only after the writes are all in -- the
+		// routine reads its operands in AG.
 		if (xw_ph != 3'd0) begin
 			xw_ph <= xw_ph + 3'd1;
-			if ((xw_ph == 3'd3 && !xi_f7) || xw_ph == 3'd5) begin
-				xw_ph  <= 3'd0;
-				exc_go <= 1'b1;
-			end
+			if ((xw_ph == 3'd1 && !xi_f7) || (xw_ph == 3'd3 && xi_f7)) exc_go <= 1'b1;
+			if ((xw_ph == 3'd3 && !xi_f7) || xw_ph == 3'd5) xw_ph <= 3'd0;
 		end
 
 		// front-valid bits: a front write makes the register's front copy
@@ -2399,9 +2566,9 @@ dc1_a1  <= ag_s.agop ? ag1_val :
 			ag_v <= 1'b0; dc1_v <= 1'b0; dc2_v <= 1'b0; ex_v <= 1'b0; wb_v <= 1'b0;
 			eredir_pend <= 1'b0;
 		end
-		else begin
+		if (!flush || restart_ag) begin
 			// D2 (or the skid) -> AG
-			if (!stall_ag) ag_v <= ain_v && !stopped && !halted;
+			if (!stall_ag) ag_v <= ain_v && !stopped && !halted && !agr_go && !agr_q;
 			if (ag_take && ain_v) begin
 				ag_u      <= ain_u;
 				ag_s      <= DUAL ? ain_s : '0;
@@ -2492,7 +2659,7 @@ assign pst_st   = halted ? 4'h5 : stopped ? 4'hD : xstk ? 4'hF :
 always_ff @(posedge clk) begin
 	// a captured EX writer stays captured while it is in EX
 	if (adv_ex) begin cap_b <= 1'b0; cap_x <= 1'b0; end
-	if (!flush && !stall_ag && ain_v && !stopped) begin
+	if ((!flush || restart_ag) && !stall_ag && ain_v && !stopped) begin
 		logic [31:0] b, x;
 		logic        cb, cx, eb, ex;
 		logic  [3:0] wb, wx;
@@ -2587,7 +2754,7 @@ always_ff @(posedge clk) begin
 	end
 	// the second slot's operand A: read as the pair enters AG, with that
 	// cycle's AG writes and EX writes laid over it; then EX's writes
-	if (!flush && !stall_ag && ain_v && !stopped) begin
+	if ((!flush || restart_ag) && !stall_ag && ain_v && !stopped) begin
 		logic [31:0] v;
 		logic  [4:0] r;
 		r = ain_s.a_reg;

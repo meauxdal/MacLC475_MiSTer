@@ -5,7 +5,7 @@
 //  Physical map:
 //    $00000000-$3FFFFFFF  MEMCjr RAM banks; absent banks read zero. While the
 //                         reset overlay holds, the low 4 MB reads ROM.
-//    $40000000-$4FFFFFFF  ROM, 1 MB image mirrored; writes ignored; the
+//    $40000000-$4FFFFFFF  ROM, 1/4/8 MB image mirrored; writes ignored; the
 //                         first read here clears the overlay.
 //    $50000000-$5FFFFFFF  PrimeTime I/O and MEMCjr registers.
 //    $F9000000-$F91FFFFF  DAFB VRAM (1 MB mirrored across the window).
@@ -37,6 +37,7 @@ module lc475
 	input         nreset,
 	input         cuda_power_reset_n,
 	input         cuda_host_reset_n,
+	input         nmi_button,      // the OSD's "Interrupt (NMI)"
 	output        cuda_reset_n,
 	output        cuda_storage_ready,
 	input         ce,
@@ -57,7 +58,8 @@ module lc475
 	// 0=4 MB, 1=5 MB, 2=6 MB, 3=8 MB, 4=12 MB, 5=20 MB, 6=36 MB,
 	// 7=68 MB, 8=100 MB.
 	input   [3:0] ram_cfg,
-	input   [1:0] mon_sel,       // DAFB monitor (dafb.sv): 0 = 13" 640x480, 1 = 12" 512x384
+	input   [2:0] mon_sel,       // DAFB monitor, see dafb.sv
+	input         board_q605,    // board ID: 0 = LC 475, 1 = Quadra 605 (iosb.sv)
 
 	// platform memory beat port
 	output reg        mem_req,
@@ -91,7 +93,7 @@ module lc475
 	input      [26:4] mem_line_pending_tag,
 	// the ROM's retained line: the last ROM line read from DDR3 (2026-09-26)
 	input             mem_rom_line_valid,
-	input      [19:4] mem_rom_line_tag,
+	input      [22:4] mem_rom_line_tag,
 	input     [127:0] mem_rom_line_data,
 
 	// video: DAFB scanout (VRAM fetch port + VGA)
@@ -102,11 +104,13 @@ module lc475
 	output            vid_line_req,
 	output     [20:0] vid_line_addr,
 	output            vid_line_swap,
+	output     [11:0] vid_line_bytes,
 	output      [7:0] VGA_R,
 	output      [7:0] VGA_G,
 	output      [7:0] VGA_B,
 	output            VGA_HS,
 	output            VGA_VS,
+	output            VGA_F1,
 	output            VGA_HB,
 	output            VGA_VB,
 	output            CE_PIXEL,
@@ -168,7 +172,7 @@ module lc475
 	input         perf_clear,
 	input         perf_freeze,
 	input  [11:0] perf_vram_ev,
-	input   [5:0] perf_rd_idx,        // one counter by number, for the DDR3
+	input   [8:0] perf_rd_idx,        // one counter by number, for the DDR3
 	output [31:0] perf_rd_data,       // snapshot (MacLC475.sv perf_ddr_*)
 	input  [15:0] video_platform_status,
 
@@ -201,7 +205,7 @@ reg overlay;
 reg wr_split_pend;
 
 // bring-up switch [1]: the retained SDRAM line as if it were never valid
-wire        line_valid_sw   = mem_line_valid   && !dbg_sw[1];
+wire        line_valid_sw   = mem_line_valid && !mem_wp_valid && !dbg_sw[1];
 wire        line_pending_sw = mem_line_pending && !dbg_sw[1];
 wire        cache_ram_line_valid;
 
@@ -215,10 +219,12 @@ reg         snoop_stb;
 // CPU bundle and the transaction-to-beat adapter
 //----------------------------------------------------------------------------
 wire        bus_req, bus_write, bus_instr;
+wire        bus_line_more;                    // a line read with beats after this one
 wire  [1:0] bus_size;
 wire [31:0] bus_addr, bus_wdata;
 wire  [2:0] bus_fc;
 wire        bus_ack;
+wire        bus_store_pending, bus_ram_wr_now;
 wire        bus_vram_wr_now;
 wire [31:0] bus_rdata;
 wire        bus_ack_adapter;
@@ -226,12 +232,33 @@ wire [31:0] bus_rdata_adapter;
 wire        bus_adapter_active;
 wire        bus_req_adapter;
 reg         bus_line_ack;
+reg         bus_line_vram;                    // bus_line_ack is a VRAM fast hit
 reg  [31:0] bus_line_rdata;
 reg         bus_miss_ack;
 reg  [31:0] bus_miss_rdata;
 
-assign bus_ack   = bus_line_ack || bus_miss_ack || bus_ack_adapter || bus_vram_wr_now;
+// A RAM line's second beat (2026-11-27).  The first long word of a missed
+// line is acknowledged (bus_miss_ack) one clock before the bridge marks the
+// whole line valid, so the burst's look-ahead found nothing in that clock
+// and the second beat went the ordinary way: matched in the next clock,
+// acknowledged in the one after.  bus_tail_wait remembers, from the first
+// beat's acknowledge, that the next beat of that line is owed; the clock
+// the line turns valid it is acknowledged from the retained line, and the
+// look-ahead carries on from there.  Every guard that holds a request off
+// in an acknowledge clock sees this one too (bus_line_ack_x).  A line that
+// never turns valid (a write landed in it) drops the wait and the beat is
+// read afresh, as before.
+reg         bus_tail_wait;
+reg   [1:0] bus_tail_lw;
+wire        bus_tail_ack   = bus_tail_wait && line_valid_sw;
+wire        bus_line_ack_x = bus_line_ack || bus_tail_ack;
+wire [31:0] bus_tail_data  = (bus_tail_lw == 2'd0) ? mem_line_data[127:96] :
+	                         (bus_tail_lw == 2'd1) ? mem_line_data[95:64]  :
+	                         (bus_tail_lw == 2'd2) ? mem_line_data[63:32]  :
+	                                                 mem_line_data[31:0];
+assign bus_ack   = bus_line_ack || bus_tail_ack || bus_miss_ack || bus_ack_adapter || bus_ram_wr_now || bus_vram_wr_now;
 assign bus_rdata = bus_line_ack ? bus_line_rdata :
+	               bus_tail_ack ? bus_tail_data  :
 	               bus_miss_ack ? bus_miss_rdata : bus_rdata_adapter;
 
 wire        walker_req, walker_we;
@@ -242,6 +269,23 @@ reg         walker_berr;
 
 reg         cpu_berr;
 wire  [2:0] ipl_n;
+
+// The programmer's interrupt: level 7 until the CPU acknowledges it, so one
+// press is one interrupt.  Dropped after 2.6 ms if the CPU never answers.
+wire        nmi_ack_toggle;
+reg         nmi_req = 0, nmi_button_q = 0, nmi_ack_q = 0;
+reg  [15:0] nmi_timeout = 0;
+always @(posedge clk) begin
+	nmi_button_q <= nmi_button;
+	nmi_ack_q <= nmi_ack_toggle;
+	if (!nreset) nmi_req <= 0;
+	else if (nmi_button && !nmi_button_q) begin
+		nmi_req <= 1;
+		nmi_timeout <= 16'hFFFF;
+	end
+	else if (nmi_ack_toggle != nmi_ack_q || nmi_timeout == 0) nmi_req <= 0;
+	else nmi_timeout <= nmi_timeout - 1'd1;
+end
 
 // SCSI block port.  The engine (ncr53c96, inside iosb) talks to the block
 // cache; the cache talks to hps_io through this module's io_* / sd_buff_*
@@ -340,6 +384,7 @@ startup_probe startup (
 	.pc(cpu_instruction_pc), .ir(debug_status[63:48]),
 	.test_status(cpu_test_status), .error_status(startup_error_status), .flags(startup_flags)
 );
+wire cpu_rsto_n;                // RESET instruction: the I/O chips' reset
 wire [223:0] perf_rows;
 `ifdef CPU_AP68040
 cpu040 #(.AP040_HAS_FPU(AP040_HAS_FPU)) cpu (
@@ -352,7 +397,7 @@ wombat_cpu #(.AP040_HAS_FPU(AP040_HAS_FPU)) cpu (
 	.stall_hold(hps_busy),
 	.dbg_stall_flt(cpu_stall_flt),
 
-	.ipl(ipl_n),
+	.ipl(nmi_req ? 3'b000 : ipl_n),
 	.ipl_autovector(1'b1),
 	.berr(cpu_berr),
 	.cache_line_valid(cache_ram_line_valid),
@@ -367,8 +412,10 @@ wombat_cpu #(.AP040_HAS_FPU(AP040_HAS_FPU)) cpu (
 	.bus_addr(bus_addr),
 	.bus_wdata(bus_wdata),
 	.bus_fc(bus_fc),
+	.bus_store_pending(bus_store_pending),
 	.bus_ack(bus_ack),
 	.bus_rdata(bus_rdata),
+	.bus_line_more(bus_line_more),
 
 	.walker_req(walker_req),
 	.walker_we(walker_we),
@@ -381,8 +428,8 @@ wombat_cpu #(.AP040_HAS_FPU(AP040_HAS_FPU)) cpu (
 	.snoop_stb(snoop_stb),
 	.snoop_addr({5'd0, dma_beat_addr, 2'b00}),
 
-	.nresetout(),
-	.nmi_ack_toggle(),
+	.nresetout(cpu_rsto_n),
+	.nmi_ack_toggle(nmi_ack_toggle),
 	.cacr_out(),
 	.vbr_out(),
 	.debug_busy(),
@@ -395,7 +442,7 @@ wombat_cpu #(.AP040_HAS_FPU(AP040_HAS_FPU)) cpu (
 	.perf_clear(perf_clear), .perf_freeze(perf_freeze), .perf_page(perf_page),
 	.perf_vram_ev(perf_vram_ev),
 	.perf_rows(perf_rows),
-	.perf_rd_idx(perf_rd_idx), .perf_rd_data(perf_rd_data)
+	.perf_rd_idx(perf_rd_idx), .perf_rd_data(perf_rd_cpu)
 );
 
 `ifdef CPU_AP68040
@@ -450,6 +497,17 @@ wire        iosb_fault;   // ack released a timed-out PDMA beat -> bus error
 wire dafb_vbl;
 
 wire [63:0] debug_adb_mouse, debug_adb_host;
+wire [31:0] debug_scc;
+
+wire [31:0] perf_rd_cpu;
+`ifdef MACLC475_SCC_DIAG
+// Replace snapshot word 31 (c50/c51) only when tracing SCC interrupts.
+assign perf_rd_data = (perf_rd_idx == 9'd58) ? debug_scc :
+                      (perf_rd_idx == 9'd59) ? {16'h5CC0, 13'd0, ipl_n} :
+                                               perf_rd_cpu;
+`else
+assign perf_rd_data = perf_rd_cpu;
+`endif
 iosb #(.CDROM(CDROM), .SYS_CLK_HZ(CLK_HZ)) iosb (
 	.clk(clk),
 `ifdef SWIM2
@@ -457,6 +515,8 @@ iosb #(.CDROM(CDROM), .SYS_CLK_HZ(CLK_HZ)) iosb (
 	.floppy_addr(floppy_addr), .floppy_wdata(floppy_wdata), .floppy_rdata(floppy_rdata),
 `endif
 	.nreset(nreset),
+	.board_q605(board_q605),
+	.cpu_rsto_n(cpu_rsto_n),
 	.cuda_power_reset_n(cuda_power_reset_n),
 	.cuda_host_reset_n(cuda_host_reset_n),
 	.cuda_reset_n(cuda_reset_n),
@@ -508,6 +568,7 @@ iosb #(.CDROM(CDROM), .SYS_CLK_HZ(CLK_HZ)) iosb (
 	.ps2_key(ps2_key),
 	.ps2_mouse(ps2_mouse),
 	.debug_adb_mouse(debug_adb_mouse), .debug_adb_host(debug_adb_host),
+	.debug_scc(debug_scc),
 	.timestamp(timestamp),
 	.pram_h_we(pram_h_we),
 	.pram_h_addr(pram_h_addr),
@@ -619,12 +680,14 @@ dafb dafb (
 	.vid_line_req(vid_line_req),
 	.vid_line_addr(vid_line_addr),
 	.vid_line_swap(vid_line_swap),
+	.vid_line_bytes(vid_line_bytes),
 
 	.vga_r(VGA_R),
 	.vga_g(VGA_G),
 	.vga_b(VGA_B),
 	.vga_hs(VGA_HS),
 	.vga_vs(VGA_VS),
+	.vga_f1(VGA_F1),
 	.vga_hb(VGA_HB),
 	.vga_vb(VGA_VB),
 	.ce_pixel(CE_PIXEL)
@@ -729,7 +792,7 @@ wire [31:0] line_cpu_data = (b_addr[3:2] == 2'd0) ? mem_line_data[127:96] :
 // acknowledged without being written.  That was Open Transport's CAS/CAS2
 // lists going circular under receive traffic (verilator/tb_line_dma.sv).
 wire bus_ram_eligible = (svc == S_IDLE) && !walker_pend && !cpu_berr &&
-	                    !bus_miss_ack && !bus_line_ack && !bus_adapter_active &&
+	                    !bus_miss_ack && !bus_line_ack_x && !bus_adapter_active &&
 	                    !bus_ack_adapter && bus_req && !bus_write &&
 	                    (bus_size == 2'd2) && (bus_addr[1:0] == 2'b00) &&
 	                    (decode(bus_addr[31:2]) == 3'd0);
@@ -748,12 +811,12 @@ wire bus_first_miss = bus_ram_eligible && !bus_line_match && !bus_line_wait;
 // ROM fill beats outnumber VRAM beats several times, and each was a DDR3
 // round trip of its own.
 wire bus_rom_eligible = (svc == S_IDLE) && !walker_pend && !cpu_berr &&
-	                    !bus_miss_ack && !bus_line_ack && !bus_adapter_active &&
+	                    !bus_miss_ack && !bus_line_ack_x && !bus_adapter_active &&
 	                    !bus_ack_adapter && !wr_split_pend && bus_req && !bus_write &&
 	                    (bus_size == 2'd2) && (bus_addr[1:0] == 2'b00) &&
 	                    (decode(bus_addr[31:2]) == 3'd1);
 wire bus_rom_match = bus_rom_eligible && mem_rom_line_valid &&
-	                 (bus_addr[19:4] == mem_rom_line_tag);
+	                 (bus_addr[22:4] == mem_rom_line_tag);
 wire bus_rom_first = bus_rom_eligible && !bus_rom_match;
 wire [31:0] bus_rom_data = (bus_addr[3:2] == 2'd0) ? mem_rom_line_data[127:96] :
 	                       (bus_addr[3:2] == 2'd1) ? mem_rom_line_data[95:64]  :
@@ -764,14 +827,45 @@ wire [31:0] bus_line_data = (bus_addr[3:2] == 2'd0) ? mem_line_data[127:96] :
 	                        (bus_addr[3:2] == 2'd2) ? mem_line_data[63:32]  :
 	                                                          mem_line_data[31:0];
 
+// Line bursts (2026-11-22).  A cache line fill used to take two clocks a
+// beat after its first: the beat's registered acknowledge, then a clock in
+// which the next beat's address was decoded with the guards above holding
+// it off.  In the clock a RAM or ROM line beat is acknowledged, with more
+// beats to come (cpu040 holds the read in the store buffer between them),
+// the next longword of the same line is looked up now and its acknowledge
+// registered for the next clock, when bus040 presents that beat.  Only
+// from a retained line that is already whole; a tail still arriving waits
+// in bus_line_wait as before.  The beat order is bus040's: the critical
+// long word first, then on round the line.
+localparam LINE_BURST = 1;
+wire  [1:0] bus_next_lw    = bus_addr[3:2] + 2'd1;
+wire bus_burst_next = bus_line_more && bus_req && !bus_write && (bus_line_ack_x || bus_miss_ack) &&
+	                  (svc == S_IDLE) && !walker_pend && !cpu_berr && !bus_adapter_active &&
+	                  !bus_ack_adapter && !wr_split_pend && (bus_size == 2'd2) && (bus_addr[1:0] == 2'b00);
+wire bus_next_ram = bus_burst_next && (decode(bus_addr[31:2]) == 3'd0) &&
+	                line_valid_sw && (bus_ram[24:2] == mem_line_tag);
+wire bus_next_rom = bus_burst_next && (decode(bus_addr[31:2]) == 3'd1) &&
+	                mem_rom_line_valid && (bus_addr[22:4] == mem_rom_line_tag);
+// VRAM: a MOVE16 source line read whose beat was a fast hit in vram_ddr3's
+// line cache looks its next longword up there in the acknowledge clock
+// (mem_vram_fast_addr steps on below), so the beats go one a clock instead
+// of two.  Only after a fast hit: a beat answered through S_MEM is not
+// followed this way, its next beat takes the fast port's ordinary path.
+wire bus_next_vram = bus_burst_next && bus_line_ack && bus_line_vram &&
+	                 (decode(bus_addr[31:2]) == 3'd2) && mem_vram_fast_hit;
+wire [31:0] bus_next_data = bus_next_rom ?
+	                        ((bus_next_lw == 2'd0) ? mem_rom_line_data[127:96] :
+	                         (bus_next_lw == 2'd1) ? mem_rom_line_data[95:64]  :
+	                         (bus_next_lw == 2'd2) ? mem_rom_line_data[63:32]  :
+	                                                 mem_rom_line_data[31:0]) :
+	                        ((bus_next_lw == 2'd0) ? mem_line_data[127:96] :
+	                         (bus_next_lw == 2'd1) ? mem_line_data[95:64]  :
+	                         (bus_next_lw == 2'd2) ? mem_line_data[63:32]  :
+	                                                 mem_line_data[31:0]);
+
 // A RAM write inside one longword -- the store buffer's drain -- goes
-// straight into the bridge's write FIFO: registered here, acknowledged next
-// clock through bus_miss_ack, with no wombat_bus32 beat and no S_MEM wait.
-// It used to take the adapter, S_MEM and the bridge's registered
-// completion in turn, about six clocks a store, which is what bounded
-// Whetstone's store stream on hardware.  Every RAM read (CPU, walker, SONIC
-// DMA) waits in the bridge until the FIFO has drained, and a push drops the
-// retained line, so ordering is the bridge's as before.
+// straight into the bridge's write FIFO. Mask the retained line while
+// the registered push lands, before the bridge invalidates it.
 wire  [2:0] bus_wr_bytes = (bus_size == 2'd0) ? 3'd1 : (bus_size == 2'd1) ? 3'd2 : 3'd4;
 wire  [2:0] bus_wr_end   = {1'b0, bus_addr[1:0]} + bus_wr_bytes;
 wire [31:0] bus_wr_left  = (bus_size == 2'd0) ? {bus_wdata[7:0], 24'd0} :
@@ -789,7 +883,7 @@ reg   [3:0] wr_split_be;
 reg  [31:0] wr_split_data;
 wire        bus_wr_span  = (bus_wr_end > 3'd4);
 wire bus_wr_direct = (DIRECT_WRITES != 0) && (svc == S_IDLE) && !walker_pend && !cpu_berr &&
-	                 !bus_miss_ack && !bus_line_ack && !bus_adapter_active && !wr_split_pend &&
+	                 !bus_miss_ack && !bus_line_ack_x && !bus_adapter_active && !wr_split_pend &&
 	                 !bus_ack_adapter && bus_req && bus_write &&
 	                 (!bus_wr_span || (decode(bus_addr[31:2] + 30'd1) == 3'd0)) &&
 	                 (decode(bus_addr[31:2]) == 3'd0) && mem_wq_room;
@@ -802,7 +896,7 @@ wire bus_wr_direct = (DIRECT_WRITES != 0) && (svc == S_IDLE) && !walker_pend && 
 // (docs/GRAPHICS_PROFILE_20260926.md).  The next VRAM beat is decoded two
 // clocks later at the earliest, after the write has landed.
 wire bus_vram_direct = (DIRECT_WRITES != 0) && (svc == S_IDLE) && !walker_pend && !cpu_berr &&
-	                   !bus_miss_ack && !bus_line_ack && !bus_adapter_active && !wr_split_pend &&
+	                   !bus_miss_ack && !bus_line_ack_x && !bus_adapter_active && !wr_split_pend &&
 	                   !bus_ack_adapter && bus_req && bus_write &&
 	                   (!bus_wr_span || (decode(bus_addr[31:2] + 30'd1) == 3'd2)) &&
 	                   (decode(bus_addr[31:2]) == 3'd2) && mem_vram_wq_room;
@@ -812,7 +906,7 @@ wire bus_vram_direct = (DIRECT_WRITES != 0) && (svc == S_IDLE) && !walker_pend &
 // right-aligned as wombat_bus32 would return them, two clocks sooner.
 // QuickDraw's reads of the frame buffer are uncached, one bus beat each.
 wire bus_vram_rd = (svc == S_IDLE) && !walker_pend && !cpu_berr &&
-	               !bus_miss_ack && !bus_line_ack && !bus_adapter_active && !wr_split_pend &&
+	               !bus_miss_ack && !bus_line_ack_x && !bus_adapter_active && !wr_split_pend &&
 	               !bus_ack_adapter && bus_req && !bus_write && !bus_wr_span &&
 	               (decode(bus_addr[31:2]) == 3'd2);
 
@@ -820,32 +914,60 @@ wire bus_vram_rd = (svc == S_IDLE) && !walker_pend && !cpu_berr &&
 // retained RAM line: looked up from bus_addr, acknowledge registered in
 // the request's own clock, no mem_req.  Two clocks a read instead of the
 // four through S_MEM (mem_req, vram_ack, bus_miss_ack registered in turn).
-assign mem_vram_fast_addr = bus_addr[31:2];
+// In a VRAM fast hit's acknowledge clock the port looks up the line's next
+// longword (bus_next_vram); bus_vram_rd is low then, so nothing else reads it.
+assign mem_vram_fast_addr = (bus_line_ack && bus_line_vram) ?
+	                        {bus_addr[31:4], bus_next_lw} : bus_addr[31:2];
 wire        bus_vram_fast = bus_vram_rd && mem_vram_fast_hit;
-assign mem_vram_fast_take = bus_vram_fast;
+assign mem_vram_fast_take = bus_vram_fast || ((LINE_BURST != 0) && bus_next_vram);
 wire [31:0] bus_vram_fast_data = (mem_vram_fast_data << {bus_addr[1:0], 3'd0}) >> {3'd4 - bus_wr_bytes, 3'd0};
 
 assign bus_req_adapter = bus_req && !bus_line_match && !bus_line_wait && !bus_wr_direct && !bus_vram_direct && !bus_vram_rd &&
 	                     !bus_rom_match && !bus_rom_first && !wr_split_pend &&
 	                     !bus_first_miss && !svc_bus_direct && !bus_miss_ack &&
-	                     !bus_line_ack;
+	                     !bus_line_ack_x;
+
+wire bus_tail_arm = (LINE_BURST != 0) && bus_burst_next && bus_miss_ack &&
+	                (decode(bus_addr[31:2]) == 3'd0) && line_pending_sw &&
+	                (bus_ram[24:2] == mem_line_pending_tag);
+always @(posedge clk) begin
+	if (!nreset) begin
+		bus_tail_wait <= 0;
+		bus_tail_lw   <= 0;
+	end
+	else if (ce) begin
+		if (bus_tail_arm) begin
+			bus_tail_wait <= 1;
+			bus_tail_lw   <= bus_next_lw;
+		end
+		else if (line_valid_sw || !line_pending_sw) bus_tail_wait <= 0;
+	end
+end
 
 always @(posedge clk) begin
 	if (!nreset) begin
 		bus_line_ack   <= 0;
+		bus_line_vram  <= 0;
 		bus_line_rdata <= 0;
 	end
 	else if (ce) begin
-		bus_line_ack <= 0;
-		if (!bus_line_ack && (bus_line_match || bus_rom_match || bus_vram_fast)) begin
+		bus_line_ack  <= 0;
+		bus_line_vram <= 0;
+		if (!bus_line_ack_x && (bus_line_match || bus_rom_match || bus_vram_fast)) begin
 			bus_line_ack   <= 1;
+			bus_line_vram  <= bus_vram_fast;
 			bus_line_rdata <= bus_vram_fast ? bus_vram_fast_data :
 			                  bus_rom_match ? bus_rom_data : bus_line_data;
+		end
+		else if ((LINE_BURST != 0) && (bus_next_ram || bus_next_rom || bus_next_vram)) begin
+			bus_line_ack   <= 1;
+			bus_line_vram  <= bus_next_vram;
+			bus_line_rdata <= bus_next_vram ? mem_vram_fast_data : bus_next_data;
 		end
 	end
 end
 
-wire cpu_want = walker_pend || bus_first_miss || bus_wr_direct || bus_vram_direct || bus_vram_rd || bus_rom_first ||
+wire cpu_want = walker_pend || bus_first_miss || (LINE_BURST != 0 && (bus_next_ram || bus_next_rom || bus_next_vram)) || bus_wr_direct || bus_vram_direct || bus_vram_rd || bus_rom_first ||
                 (b_req && !b_ack && !cpu_berr && !line_cpu_wait);
 wire dma_take = (SONIC != 0) && dma_req && !dma_ack && !walker_pend &&
                 (dma_turn || !cpu_want);
@@ -861,6 +983,8 @@ localparam VRAM_WR_NOW = 0;
 `else
 localparam VRAM_WR_NOW = 1;
 `endif
+// Only queued RAM writes can retire on capture. Direct writes need TA after TS.
+assign bus_ram_wr_now = bus_store_pending && bus_wr_direct && !bus_wr_span && !dma_take;
 assign bus_vram_wr_now = (VRAM_WR_NOW != 0) && bus_vram_direct && !bus_wr_span && !dma_take;
 
 assign dbg_berr      = (svc == S_BERR);
@@ -991,8 +1115,9 @@ always @(posedge clk) begin
 				reg [31:2] a;
 				reg        wr;
 				dma_turn <= 1;
-				if (bus_vram_fast) begin
+				if (bus_vram_fast || ((LINE_BURST != 0) && (bus_next_ram || bus_next_rom || bus_next_vram))) begin
 					// answered by the line acknowledge above; nothing to launch
+					// (a burst's next beat is in cpu_want only to hold off DMA)
 				end
 				else if (bus_vram_rd && mem_vram_wp) begin
 					// a read of the longword the write strobe is landing in:
@@ -1013,6 +1138,9 @@ always @(posedge clk) begin
 					mem_memsel     <= bus_vram_rd ? MSEL_VRAM : bus_rom_first ? MSEL_ROM : MSEL_RAM;
 					svc            <= S_MEM;
 				end
+				else if (bus_wr_direct && bus_wr_span && mem_wp_valid) begin
+					// Recheck both FIFO slots after the previous push lands.
+				end
 				else if (bus_wr_direct) begin
 					mem_wp_valid <= 1;
 					mem_wp_addr  <= bus_ram[29:0];
@@ -1026,7 +1154,7 @@ always @(posedge clk) begin
 						wr_split_be   <= 4'b1111 << (4'd8 - {1'b0, bus_wr_end});
 						wr_split_data <= bus_wr_left << {3'd4 - {1'b0, bus_addr[1:0]}, 3'd0};
 					end
-					else begin
+					else if (!bus_ram_wr_now) begin
 						bus_miss_ack   <= 1;
 						bus_miss_rdata <= 0;
 					end

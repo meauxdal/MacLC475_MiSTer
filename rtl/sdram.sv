@@ -53,9 +53,23 @@ module sdram #(
 	input      [15:0] din,         // data input from cpu
 	input             wr,          // request write
 	input       [1:0] bs,          // bit1 - write high byte, bit0 - write low byte, Ignored while reading.
+	// A write is a longword (2026-12-12): din/bs at the even word addr,
+	// din_lo/bs_lo at the word after it, issued as two WRITEs back to back.
+	// wr_done is high in the clock the second one goes out; a page-hit write
+	// presented the clock after it issues its first WRITE at once, so queued
+	// longwords stream at two clocks each, one WRITE a clock.
+	input      [15:0] din_lo,
+	input       [1:0] bs_lo,
+	output            wr_done,
 	input             rd,          // request read
 	output reg        ready,
 	input             refresh,
+	// Streamed reads: rd_cont is high in the clock a READ for the next 16
+	// bytes of the same row could be issued so that its data follows this
+	// burst's with no gap (eight clocks after the last READ); rd_more taken
+	// with it issues that READ.  ready stays high and the words keep coming.
+	output            rd_cont,
+	input             rd_more,
 
 	input             cpsel,
 	input      [26:1] cpaddr,
@@ -134,6 +148,7 @@ localparam STATE_FPRE_RAS  = 23;
 localparam STATE_CPPRE_RAS = 24;
 localparam STATE_FPRE_4    = 25;
 localparam STATE_CPPRE_4   = 26;
+localparam STATE_WR2       = 27;
 
 
 // These live at module scope rather than inside the always block below.  As
@@ -146,12 +161,15 @@ localparam STATE_CPPRE_4   = 26;
 // waveform viewer.
 reg [CAS_LATENCY:0] data_ready_delay = 0;
 reg  [3:0] read_tail = 0;
+reg  [3:0] rd_age = 0;              // clocks since the last READ, in RDWAIT
 reg        saved_wr;
 reg [12:0] cas_addr;
 reg  [1:0] saved_bank;
 reg [12:0] saved_row;
 reg        saved_chip;
 reg [15:0] saved_data;
+reg [15:0] saved_data_lo;
+reg  [1:0] saved_bs_lo;
 reg  [8:0] cpcnt;
 reg        old_cpreq = 0;
 reg  [4:0] state = STATE_STARTUP;
@@ -177,6 +195,12 @@ wire  [1:0] req_bank = addr[24:23];
 wire [12:0] req_row  = addr[22:10];
 wire  [2:0] req_bank_idx = {addr[26], req_bank};
 wire  [2:0] saved_bank_idx = {saved_chip, saved_bank};
+// the next 16 bytes are in this row (not past column 511) and the burst
+// before them is a read that can be continued without a gap
+assign rd_cont = SDRAM_EN && (state == STATE_RDWAIT) && (rd_age == 4'd7) && (cas_addr[8:3] != 6'h3F);
+wire rd_go = rd_cont && rd_more;
+assign wr_done = SDRAM_EN && (state == STATE_WR2);
+
 wire req_page_hit = row_open[req_bank_idx] && open_row[req_bank_idx] == req_row;
 wire req_tras_ok  = bank_tras_ready[req_bank_idx];
 wire all_tras_ok  = (!row_open[0] || bank_tras_ready[0]) &&
@@ -274,7 +298,29 @@ always @(posedge clk) begin
 			STATE_IDLE_4: state <= STATE_IDLE_3;
 			STATE_IDLE_3: state <= STATE_IDLE_2;
 			STATE_IDLE_2: state <= STATE_IDLE_1;
-			STATE_IDLE_1: state <= STATE_IDLE;
+			// After a write (saved_wr): the next longword, if it is in the open
+			// row and no refresh is due, issues its first WRITE here and its
+			// second in WR2, so queued longwords stream one WRITE a clock, two
+			// clocks a longword (2026-12-15; it was three, through RW).  Only a
+			// page hit, so nothing here needs tWR before a PRECHARGE, and only
+			// after a write, so DQ is never turned around from a read.
+			STATE_IDLE_1: begin
+				if (saved_wr && sel && wr && !(refresh ^ refresh_old) && req_page_hit) begin
+					{cas_addr[12:9],saved_bank,saved_row,cas_addr[8:0]} <= {~bs, 1'b0, addr[25:1]};
+					chip          <= addr[26];
+					saved_chip    <= addr[26];
+					saved_data_lo <= din_lo;
+					saved_bs_lo   <= bs_lo;
+					ready         <= 0;
+					command       <= CMD_WRITE;
+					SDRAM_BA      <= req_bank;
+					SDRAM_A       <= {~bs, 1'b0, addr[25], addr[9:1]};
+					dq_out        <= din;
+					dq_oe         <= 1;
+					state         <= STATE_WR2;
+				end
+				else state <= STATE_IDLE;
+			end
 
 			STATE_IDLE: begin
 				if (refresh ^ refresh_old) begin
@@ -302,6 +348,8 @@ always @(posedge clk) begin
 					chip       <= addr[26];
 					saved_chip <= addr[26];
 					saved_data <= din;
+					saved_data_lo <= din_lo;
+					saved_bs_lo   <= bs_lo;
 					saved_wr   <= wr;
 					ready      <= 0;
 					if (req_page_hit) begin
@@ -448,19 +496,19 @@ always @(posedge clk) begin
 
 			STATE_WAIT: state <= STATE_RW;
 			STATE_RW: begin
-				state         <= saved_wr ? STATE_IDLE_1 : STATE_RDWAIT;
+				state         <= saved_wr ? STATE_WR2 : STATE_RDWAIT;
 				SDRAM_BA      <= saved_bank;
 				SDRAM_A       <= cas_addr;
 				if(saved_wr) begin
 					command    <= CMD_WRITE;
 					dq_out     <= saved_data;
 					dq_oe      <= 1;
-					ready      <= 1;
 				end
 				else begin
 					command    <= CMD_READ;
 					data_ready_delay[CAS_LATENCY] <= 1;
 					read_tail <= BURST_LENGTH - 1;
+					rd_age    <= 0;
 				end
 			end
 
@@ -469,10 +517,34 @@ always @(posedge clk) begin
 				// programmed burst has left DQ.  With BL8 the bridge retains the
 				// whole 16-byte line; precharge/refresh or a second READ before
 				// the tail completes would terminate or overlap that transfer.
-				if (!data_ready_delay[0] && ready && read_tail != 0) begin
+				// The one exception is the streamed READ (rd_cont): issued
+				// exactly eight clocks after the last, its words follow the tail
+				// with no gap, so the tail just grows by a burst.
+				if (rd_age != 4'd15) rd_age <= rd_age + 1'b1;   // rd_cont only at 7
+				if (rd_go) begin
+					command       <= CMD_READ;
+					chip          <= saved_chip;
+					SDRAM_BA      <= saved_bank;
+					SDRAM_A       <= {cas_addr[12:9], cas_addr[8:3] + 6'd1, 3'd0};
+					cas_addr[8:0] <= {cas_addr[8:3] + 6'd1, 3'd0};
+					rd_age        <= 0;
+					read_tail     <= read_tail + 4'd8 - ((!data_ready_delay[0] && ready && read_tail != 0) ? 4'd1 : 4'd0);
+				end
+				else if (!data_ready_delay[0] && ready && read_tail != 0) begin
 					read_tail <= read_tail - 1'b1;
 					if (read_tail == 1) state <= STATE_IDLE_1;
 				end
+			end
+
+			// the longword's second word, in the next column
+			STATE_WR2: begin
+				state      <= STATE_IDLE_1;
+				command    <= CMD_WRITE;
+				SDRAM_BA   <= saved_bank;
+				SDRAM_A    <= {~saved_bs_lo, cas_addr[10:1], 1'b1};
+				dq_out     <= saved_data_lo;
+				dq_oe      <= 1;
+				ready      <= 1;
 			end
 
 			STATE_WAITCP: state <= STATE_CP;

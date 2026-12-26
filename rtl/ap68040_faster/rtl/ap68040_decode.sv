@@ -37,6 +37,8 @@ module ap68040_decode
 	input  logic        ras_rv,         // ... with the return stack to restore
 	input  logic  [2:0] ras_rtp,
 	input  logic  [3:0] ras_rn,
+	input  logic        redir_v,        // the redirect's target (ras_xp, below)
+	input  logic [31:0] redir_pc,
 
 	input  logic [15:0] win [8],
 	input  logic  [7:0] win_flt,
@@ -63,12 +65,14 @@ module ap68040_decode
 	output logic  [1:0] rq_n,
 	output dinst_t      rq0,
 	output dinst_t      rq1,
+	output logic        rq_push,      // a record enters the queue this clock ...
+	output dinst_t      rq_in,        // ... this one
 	input  logic        rq_pop,
 	input  logic        rq_pop_e,       // implies rq_pop, early (room)
 
 	// Bcc history training (from EX)
 	input  logic        bht_we,
-	input  logic  [7:0] bht_wa,
+	input  logic  [9:0] bht_wa,
 	input  logic        bht_dis,        // ... the branch went against the static rule
 	// loop exit training (from EX): a backward Bcc/DBcc, taken or not
 	input  logic        lp_we,
@@ -86,7 +90,13 @@ module ap68040_decode
 	output logic [30:0] btb_wtgt,
 	output logic [30:0] ras_o,        // the return stack's top, for the fetch's
 	output logic  [2:0] ras_tp_o,
-	output logic  [3:0] ras_n_o
+	output logic  [3:0] ras_n_o,
+	output logic        ras_xp,         // the top was popped a clock after a redirect
+	// a conditional branch (Bcc with a condition, DBcc) enters the FIFO:
+	// the path D1 did not choose, for the fetch's shadow (MC68040UM 1.x:
+	// both paths of a branch are fetched and decoded)
+	output logic        alt_req,
+	output logic [31:0] alt_pc
 );
 
 `include "gen/ap68040_dec_pla.svh"
@@ -374,8 +384,8 @@ lc040_dec_t lc_dec;
 assign lc_dec = lc040_decode(opw, win[1]);
 
 // Branch prediction at D1 (the back end verifies every prediction in EX):
-//  * Bcc: the static rule (backward taken), overruled by a 256-entry
-//    history table of 2-bit counters indexed by PC[8:1].  A counter counts
+//  * Bcc: the static rule (backward taken), overruled by a 1024-entry
+//    history table of 2-bit counters indexed by PC[10:1].  A counter counts
 //    how often the branch disagreed with the static rule, so the power-up
 //    zeros mean "static"; at 2 or more the prediction is inverted.
 //  * JSR/JMP to an absolute or PC-relative address: the target.
@@ -383,8 +393,8 @@ assign lc_dec = lc040_decode(opw, win[1]);
 //    RTS records (not repaired after a redirect: a wrong entry only costs
 //    the redirect EX would have made anyway).
 logic  [1:0] bht_q;
-ap68040_lutram #(.AW(8), .DW(2)) bht (
-	.clk(clk), .we(bw_we), .waddr(bw_wa), .wdata(bw_wd), .raddr(qpc[8:1]), .q(bht_q)
+ap68040_lutram #(.AW(10), .DW(2)) bht (
+	.clk(clk), .we(bw_we), .waddr(bw_wa), .wdata(bw_wd), .raddr(qpc[10:1]), .q(bht_q)
 );
 // training counts from the table's current value (a copy read at the
 // training address), not from the value D1 read when it decoded the
@@ -396,14 +406,14 @@ ap68040_lutram #(.AW(8), .DW(2)) bht (
 // not in what it returns: that write's value is taken instead.
 logic  [1:0] bht_t, bht_c, bht_nd;
 logic        bw_we;
-logic  [7:0] bw_wa;
+logic  [9:0] bw_wa;
 logic  [1:0] bw_wd;
 logic        tr_v, tr_dis;           // the training request, a clock on
-logic  [7:0] tr_a;
+logic  [9:0] tr_a;
 logic        wq_v;                   // the write of the clock before
-logic  [7:0] wq_a;
+logic  [9:0] wq_a;
 logic  [1:0] wq_d;
-ap68040_sdpr #(.AW(8), .DW(2)) bht_tr (
+ap68040_sdpr #(.AW(10), .DW(2)) bht_tr (
 	.clk(clk), .we(bw_we), .waddr(bw_wa), .wdata(bw_wd), .raddr(bht_wa), .q(bht_t)
 );
 assign bht_c  = (wq_v && wq_a == tr_a) ? wq_d : bht_t;
@@ -789,8 +799,8 @@ wire  [1:0] btb_kind = rcall ? 2'd1 : rret ? 2'd2 : 2'd0;
 always_comb begin
 	// a back-end redirect resynchronizes the fetch's stack from the
 	// restored pointer (its pointer and the top entry)
-	ras_tp_o = ras_rv ? ras_rtp : ras_tp;
-	ras_n_o  = ras_rv ? ras_rn  : ras_n;
+	ras_tp_o = ras_rv ? ras_rtp : ras_xp ? ras_tp - 3'd1 : ras_tp;
+	ras_n_o  = ras_rv ? ras_rn  : ras_xp ? ras_n - 4'd1  : ras_n;
 	ras_o    = ras_top[31:1];
 end
 
@@ -800,6 +810,11 @@ wire room  = (rq_n != 2'd2) || rq_pop_e;
 wire stall = flush || hold_redir || d_redir_v || !room || bt_hold;
 wire fire  = (go || go_part) && !stall;
 wire push  = fire && go;
+assign alt_req = push && nrec_q.exc == 8'd0 && pd0.legal &&
+                 ((nrec.rt == UA_BCC && opw[11:8] > 4'h1) || nrec.rt == UA_DBCC);
+assign alt_pc  = nrec.pred ? lastpc + 32'd2 : ntarget;
+assign rq_push = push;
+assign rq_in   = nrec_q;
 wire pop   = rq_pop && (rq_n != 2'd0);
 
 // loop exit table updates
@@ -902,6 +917,7 @@ always_ff @(posedge clk) begin
 		part_ret   <= 1'b0;
 		part_fpg   <= 1'b0;
 		ras_tp     <= '0;
+		ras_xp     <= 1'b0;
 		ras_n      <= '0;
 	end
 	else begin
@@ -1003,6 +1019,17 @@ always_ff @(posedge clk) begin
 				btb_wkind  <= btb_kind;
 				btb_wtgt   <= ntarget[31:1];
 			end
+		end
+		// A back-end redirect to the address on top of the restored stack
+		// is a return the stack did not see as one (MOVEA.L (A7)+,A0 /
+		// JMP (A0), RTD, or an RTS whose entry lay under such a leftover):
+		// the entry is spent.  Left there, it shifted the stack by one and
+		// every enclosing RTS was mispredicted.  It goes a clock after the
+		// redirect (the queue is empty then), and the fetch's stack with it.
+		ras_xp <= flush && redir_v && ras_rv && ras_rn != 4'd0 && ras_top[31:1] == redir_pc[31:1];
+		if (ras_xp) begin
+			ras_tp <= ras_tp - 3'd1;
+			ras_n  <= ras_n - 4'd1;
 		end
 		if (flush) begin
 			rq_n       <= 2'd0;

@@ -23,9 +23,14 @@ module ap68040
 	parameter bit         DC1_ATC      = 0,      // DC1's own ATC port and tag compare (timing)
 	parameter bit         SKID         = 0,      // the skid register in front of AG (timing)
 	parameter int         DIV_STEPS    = 2,      // divide steps per cycle (2 or 4)
+	parameter bit         PACE         = 0,      // instructions take the MC68040's documented clocks at least
 	parameter bit         DUAL         = 1,      // dual issue: the second slot (ap68040_pkg s1_t)
 	parameter bit         BTIC         = 1,      // the fetch BTB's target words
+	parameter bit         HLF          = 0,      // a fetch is a half-line, four words (not with BTIC)
+	parameter bit         SHADOW       = 0,      // both paths of a conditional branch (HLF; ap68040_fetch)
 	parameter bit         DM_EARLY_TA  = 1,      // the DMU takes TA in its own clock (biu done_e)
+	parameter bit         DM_FAST_BUS  = 1,      // the DMU starts a store that misses the cache a clock sooner
+	parameter bit         PROF         = 0,      // dbg_trap carries the code sampler, not the last trap
 	// DUAL: the second slot's classes {load, An, Dn}.  Loads are off: on the
 	// Minimig (2026-10-23) a second-slot MOVE (Ay),Dx returned wrong data
 	// now and then -- the hard-disk boot read garbage, and PFS3 wrote it
@@ -38,7 +43,8 @@ module ap68040
 	// platform cacheability (ap68040_dmu): 0 = as upstream
 	parameter bit          PA_IO_SERIAL = 0,
 	parameter logic [31:0] PA_C0_MASK = 32'h0, PA_C0_MATCH = 32'h0,
-	parameter logic [31:0] PA_C1_MASK = 32'h0, PA_C1_MATCH = 32'h0
+	parameter logic [31:0] PA_C1_MASK = 32'h0, PA_C1_MATCH = 32'h0,
+	parameter logic [31:0] PA_NS_MASK = 32'h0, PA_NS_MATCH = 32'h0   // reads without side effects
 )(
 
 	input  logic        clk,
@@ -107,10 +113,18 @@ module ap68040
 	// state class, [3] DC2 held, [4] WB held (ap68040_dmu), [5] the
 	// decoder's queue is empty; [11:6] the DMU's frame buffer access
 	// strobes (its dbg_perf[10:5]); [15:12] its MMU and cache strobes
-	// (its dbg_perf[14:11])
-	output logic  [15:0] dbg_perf,
-	// observation only: the last F-line / illegal trap (ap68040_backend)
-	output logic [255:0] dbg_trap
+	// (its dbg_perf[14:11]); [16] a conditional branch leaves EX, [17] the
+	// same guessed wrong, [18] another branch, jump or return guessed wrong,
+	// [19] a redirect from D1, [20] the front end refills: from a redirect
+	// until the back end takes a uop, [21] the pacer holds EX, [22] AG waits
+	// for a register, [23] a DC2 load waits for an older store (all clocks
+	// or one-clock strobes; ap68040_backend dbg_bp, ap68040_dmu dbg_perf[15])
+	output logic  [23:0] dbg_perf,
+	// observation only: the last F-line / illegal trap (ap68040_backend),
+	// or with PROF the code sampler (see the end)
+	output logic [255:0] dbg_trap,
+	// observation only: each exception taken (ap68040_backend dbg_xev)
+	output logic  [92:0] dbg_xev
 );
 
 // the dual-issue events behind dbg_pev
@@ -263,6 +277,10 @@ assign d_oe = sn_d_oe || b_d_oe;
 //--------------------------------------------------------------------------
 logic        redir_v, flush, fe_flush;
 logic [31:0] redir_pc;
+logic        redir_br;
+logic        dbg_sh_used, dbg_restart;
+logic        alt_req;
+logic [31:0] alt_pc;
 logic        exc_go, exc_pend;
 logic  [3:0] exc_kind;
 logic  [4:0] exc_ssp;
@@ -287,7 +305,7 @@ logic  [1:0] dm_mem, dm_msz;
 logic  [2:0] dm_fc;
 logic        dm_lock, dm_locke, dm_super, dm_noalloc, dm_pastc, dm_older, dm_s1;
 logic        bht_we, tw_busy;
-logic  [7:0] bht_wa;
+logic  [9:0] bht_wa;
 logic        bht_dis;
 logic        lp_we, lp_tk, lp_mp;
 logic [11:0] lp_wa;
@@ -300,13 +318,19 @@ logic [15:0] dm_fssw, dm_st_fssw;
 logic  [1:0] uq_n;
 uop_t        uq0;
 s1_t         uq0s;
+logic        uo_v;
+logic        rq_push;
+dinst_t      rq_in;
+uop_t        uo_u;
+s1_t         uo_s;
 logic        uo_rdy;
 
 ap68040_backend #(.HAS_FPU(HAS_FPU), .FPU_REVISION(FPU_REVISION), .FPU_PIPE(FPU_PIPE), .EARLY_RES(EARLY_RES),
-                  .SKID(SKID), .DIV_STEPS(DIV_STEPS), .DUAL(DUAL)) be (
+                  .SKID(SKID), .DIV_STEPS(DIV_STEPS), .DUAL(DUAL), .PACE(PACE)) be (
 	.clk(clk), .nreset(nreset),
-	.in_v(uq_n != 2'd0), .in_u(uq0), .in_s(uq0s), .in_rdy(uo_rdy),
-	.redir_v(redir_v), .redir_pc(redir_pc), .flush(flush), .fe_flush(fe_flush),
+	.in_v(uo_v), .in_u(uo_u), .in_s(uo_s), .in_rdy(uo_rdy),
+	.dbg_restart(dbg_restart),
+	.redir_v(redir_v), .redir_pc(redir_pc), .redir_br(redir_br), .flush(flush), .fe_flush(fe_flush),
 	.ras_rv(ras_rv), .ras_rtp(ras_rtp), .ras_rn(ras_rn),
 	.exc_go(exc_go), .exc_pend(exc_pend), .exc_kind(exc_kind), .exc_ssp(exc_ssp),
 	.ucond_v(ucond_v), .ucond(ucond),
@@ -330,13 +354,15 @@ ap68040_backend #(.HAS_FPU(HAS_FPU), .FPU_REVISION(FPU_REVISION), .FPU_PIPE(FPU_
 	.ipl(ipl_v), .dbcc_floor(dbcc_floor), .iack_lvl(iack_lvl), .rsto_req(rsto_req), .rsto_busy(rsto_busy),
 	.kill_now(kill_now), .lk_abandon(lk_abandon), .adv_ag(adv_ag),
 	.dtt0(dtt0), .dtt1(dtt1), .itt0(itt0), .itt1(itt1), .tc(tc),
-	.dbg_pc(dbg_pc), .dbg_retire(dbg_retire), .dbg_retire2(dbg_retire2), .halted(dbg_halted), .dbg_trap(dbg_trap), .fetch_stop(be_fstop)
+	.dbg_pc(dbg_pc), .dbg_retire(dbg_retire), .dbg_retire2(dbg_retire2), .halted(dbg_halted), .dbg_trap(be_trap), .dbg_xev(dbg_xev), .dbg_bp(be_bp), .fetch_stop(be_fstop)
 );
 
-logic [14:0] dm_perf;
-ap68040_dmu #(.DC1_ATC(DC1_ATC), .PA_IO_SERIAL(PA_IO_SERIAL),
+logic [15:0] dm_perf;
+logic  [4:0] be_bp;
+ap68040_dmu #(.DC1_ATC(DC1_ATC), .FAST_BUS(DM_FAST_BUS), .PA_IO_SERIAL(PA_IO_SERIAL),
 	.PA_C0_MASK(PA_C0_MASK), .PA_C0_MATCH(PA_C0_MATCH),
-	.PA_C1_MASK(PA_C1_MASK), .PA_C1_MATCH(PA_C1_MATCH)) dmu (
+	.PA_C1_MASK(PA_C1_MASK), .PA_C1_MATCH(PA_C1_MATCH),
+	.PA_NS_MASK(PA_NS_MASK), .PA_NS_MATCH(PA_NS_MATCH)) dmu (
 	.clk(clk), .nreset(nreset),
 	.adv_ag(adv_ag), .dm_req(dm_req), .dm_va(dm_va), .dm_mem(dm_mem),
 	.dm_msz(dm_msz), .dm_fc(dm_fc), .dm_lock(dm_lock), .dm_locke(dm_locke),
@@ -399,6 +425,7 @@ logic  [2:0] ras_rtp;
 logic  [3:0] ras_rn;
 logic  [2:0] d_ras_tp;
 logic  [3:0] d_ras_n;
+logic        d_ras_xp;
 pd_t         pd0, pd0_n;
 logic  [3:0] qcnt;
 logic [31:0] qpc;
@@ -410,9 +437,9 @@ logic  [1:0] rq_n;
 dinst_t      rq0, rq1;
 logic        rq_pop, rq_pop_e;
 
-ap68040_fetch #(.BTIC(BTIC), .S1_CLASSES(S1_CLASSES), .S1_LDMASK(S1_LDMASK)) fetch (
+ap68040_fetch #(.BTIC(BTIC), .HLF(HLF), .SHADOW(SHADOW), .S1_CLASSES(S1_CLASSES), .S1_LDMASK(S1_LDMASK)) fetch (
 	.clk(clk), .nreset(nreset),
-	.redir_v(redir_v), .redir_pc(redir_pc),
+	.redir_v(redir_v), .redir_pc(redir_pc), .redir_br(redir_br), .alt_req(alt_req), .alt_pc(alt_pc),
 	.d_redir_v(d_redir_v), .d_redir_pc(d_redir_pc),
 	// no fetches while stopped or halted, nor while RSTO is asserted
 	.stop(be_fstop || rsto_busy), .smode(sr[13]),
@@ -423,7 +450,7 @@ ap68040_fetch #(.BTIC(BTIC), .S1_CLASSES(S1_CLASSES), .S1_LDMASK(S1_LDMASK)) fet
 	.q_odd(q_odd),
 	.btb_we(btb_we), .btb_wi(btb_wi), .btb_wv(btb_wv), .btb_wtag(btb_wtag),
 	.btb_wslot(btb_wslot), .btb_wkind(btb_wkind), .btb_wtgt(btb_wtgt),
-	.d_ras(d_ras), .d_ras_tp(d_ras_tp), .d_ras_n(d_ras_n),
+	.d_ras(d_ras), .d_ras_tp(d_ras_tp), .d_ras_n(d_ras_n), .d_ras_xp(d_ras_xp),
 	.iw_req(iw_req), .iw_va(iw_va), .iw_fc2(iw_fc2), .iw_done(iw_done),
 	.iatc_wr(iatc_wr), .iatc_wla(iatc_wla), .iatc_wfc2(iatc_wfc2), .iatc_went(iatc_went),
 	.iatc_flush_all(iatc_flush_all), .iatc_flush_page(iatc_flush_page),
@@ -433,6 +460,7 @@ ap68040_fetch #(.BTIC(BTIC), .S1_CLASSES(S1_CLASSES), .S1_LDMASK(S1_LDMASK)) fet
 	.ic_inv_done(ic_inv_done),
 	.sn_inv(sn_ic), .sn_inv_pa(sn_ic_pa), .sn_inv_all(sn_ic_all), .sn_inv_done(sn_ic_done),
 	.sn_ihit(sn_ihit), .dbg_f(dbg_f),
+	.dbg_sh_used(dbg_sh_used),
 	.b_req(b_req[1]), .b_breq(b_breq[1]),
 	.b_gnt(b_gnt[1]), .b_done(b_done[1]), .b_err(b_err[1]),
 	.b_rvalid(b_rvalid && b_rclient == 1'b1), .b_rdata(b_rdata), .b_rbeat(b_rbeat),
@@ -442,26 +470,28 @@ assign b_wdata[1] = '0;
 
 ap68040_decode #(.HAS_FPU(HAS_FPU), .LOOP_PRED(LOOP_PRED), .DUAL(DUAL), .S1_LDTK(S1_LDTK)) dec (
 	.clk(clk), .nreset(nreset), .flush(fe_flush), .dbg_d(dbg_d), .dbg_pd(dbg_pd),
-	.ras_rv(ras_rv), .ras_rtp(ras_rtp), .ras_rn(ras_rn),
+	.ras_rv(ras_rv), .ras_rtp(ras_rtp), .ras_rn(ras_rn), .redir_v(redir_v), .redir_pc(redir_pc),
 	.win(win), .win_flt(win_flt), .win_fdem(win_fdem), .win_fatc(win_fatc),
 	.win_bt(win_bt), .win_s1(win_s1), .bt_tgt(bt_tgt),
 	.pd0(pd0), .pd0_n(pd0_n), .qcnt(qcnt), .qpc(qpc), .q_odd(q_odd),
 	.smode(sr[13]),
 	.consume(consume), .consume_t(consume_t), .d_redir_v(d_redir_v), .d_redir_pc(d_redir_pc),
-	.rq_n(rq_n), .rq0(rq0), .rq1(rq1), .rq_pop(rq_pop), .rq_pop_e(rq_pop_e),
+	.rq_n(rq_n), .rq0(rq0), .rq1(rq1), .rq_push(rq_push), .rq_in(rq_in), .rq_pop(rq_pop), .rq_pop_e(rq_pop_e),
 	.bht_we(bht_we), .bht_wa(bht_wa), .bht_dis(bht_dis),
 	.lp_we(lp_we), .lp_wa(lp_wa), .lp_tk(lp_tk), .lp_mp(lp_mp),
 	.btb_we(btb_we), .btb_wi(btb_wi), .btb_wv(btb_wv), .btb_wtag(btb_wtag),
 	.btb_wslot(btb_wslot), .btb_wkind(btb_wkind), .btb_wtgt(btb_wtgt),
-	.ras_o(d_ras), .ras_tp_o(d_ras_tp), .ras_n_o(d_ras_n)
+	.ras_o(d_ras), .ras_tp_o(d_ras_tp), .ras_n_o(d_ras_n), .ras_xp(d_ras_xp),
+	.alt_req(alt_req), .alt_pc(alt_pc)
 );
 
 ap68040_useq #(.HAS_FPU(HAS_FPU), .DUAL(DUAL)) useq (
 	.clk(clk), .nreset(nreset), .flush(fe_flush),
-	.rq_n(rq_n), .rq0(rq0), .rq1(rq1), .rq_pop(rq_pop), .rq_pop_e(rq_pop_e),
+	.rq_n(rq_n), .rq0(rq0), .rq1(rq1), .d_push(rq_push), .d_rec(rq_in), .rq_pop(rq_pop), .rq_pop_e(rq_pop_e),
 	.smode(sr[13]), .master(sr[12]), .trace(sr[15] || sr[14]),
 	.exc_go(exc_go), .exc_pend(exc_pend), .exc_kind(exc_kind), .exc_ssp(exc_ssp),
-	.uq_n(uq_n), .uq0(uq0), .uq0s(uq0s), .uq_pop(uo_rdy && uq_n != 2'd0), .dbg_pu(dbg_pu)
+	.uq_n(uq_n), .uq0(uq0), .uq0s(uq0s), .uq_pop(uo_rdy && uq_n != 2'd0),
+	.uo_v(uo_v), .uo_u(uo_u), .uo_s(uo_s), .uq_rdy(uo_rdy), .dbg_pu(dbg_pu)
 );
 
 assign dbg_vbr  = vbr;
@@ -475,10 +505,62 @@ logic   [9:0] dbg_d;
 // [15:0] D1's head operation word, [31:16] the word after it, [47:32] the
 // sequencer's instruction word; [55:48] strobes: D1 start, slow, abs, ns1
 // (ap68040_decode), companion, pair, dep, s0 (ap68040_useq); [57:56] WB
-// retires an instruction, and a second-slot one
-assign dbg_pev = {6'd0, dbg_retire2, dbg_retire, dbg_pu[19:16], dbg_pd[35:32],
+// retires an instruction, and a second-slot one; [63:58] redirect recovery.
+// Track the latest redirect through the first D1 push, even if older
+// uops issue meanwhile. Count only empty issue slots with AG ready.
+logic [2:0] recovery;
+logic [5:0] recovery_ev;
+wire starved = uo_rdy && !uo_v && !fe_flush && !d_redir_v;
+always_ff @(posedge clk) begin
+	if (!nreset) recovery <= 0;
+	else if (redir_v) recovery <= dbg_sh_used ? 3'b001 : 3'b010;
+	else if (fe_flush) recovery <= 0;
+	else if (d_redir_v) recovery <= 3'b100;
+	else if (rq_push) recovery <= 0;
+	recovery_ev <= nreset ? {starved && |recovery && qcnt == 0,
+	                         recovery & {3{starved}}, dbg_restart, dbg_sh_used} : 6'd0;
+end
+assign dbg_pev = {recovery_ev, dbg_retire2, dbg_retire, dbg_pu[19:16], dbg_pd[35:32],
                   dbg_pu[15:0], dbg_pd[31:0]};
-assign dbg_perf = {dm_perf[14:5], qcnt == 4'd0, dm_perf[4:0]};
+// the refill after a redirect, for the counters: from the redirect's clock
+// until the back end takes a uop
+logic pf_refill;
+always_ff @(posedge clk)
+	if (!nreset) pf_refill <= 1'b0;
+	else if (redir_v || d_redir_v) pf_refill <= 1'b1;
+	else if (uo_v && uo_rdy) pf_refill <= 1'b0;
+assign dbg_perf = {dm_perf[15], be_bp[4:3], pf_refill || redir_v || d_redir_v, d_redir_v, be_bp[2:0],
+                   dm_perf[14:5], qcnt == 4'd0, dm_perf[4:0]};
+// The code sampler (PROF): a 16-bit LFSR ticks once in 65,535 clocks (an
+// odd period, so no loop of a power-of-two length aliases with it); the
+// first instruction D1 starts after a tick (wrong-path ones included) is
+// written to the next of four slots as {PC, operation word, the word after
+// it}.  D1's strobe and words (dbg_pd) are a clock late: the PC is the
+// queue head's of the clock before.  A reader that copies the slots often
+// (the perf snapshot, MacLC475.sv) gets the instructions the processor
+// spends its time on, and their code.
+logic [255:0] be_trap;
+logic  [15:0] pf_lfsr;
+logic         pf_arm;
+logic   [1:0] pf_k;
+logic  [31:0] pf_qpc;
+logic  [63:0] pf_s [0:3];
+always_ff @(posedge clk) begin
+	pf_lfsr <= (pf_lfsr == 16'd0) ? 16'hACE1 :
+	           {1'b0, pf_lfsr[15:1]} ^ (pf_lfsr[0] ? 16'hB400 : 16'h0000);
+	pf_qpc  <= qpc;
+	if (pf_lfsr == 16'h0001) pf_arm <= 1'b1;
+	else if (pf_arm && dbg_pd[32]) begin
+		pf_arm       <= 1'b0;
+		pf_s[pf_k]   <= {pf_qpc, dbg_pd[15:0], dbg_pd[31:16]};
+		pf_k         <= pf_k + 2'd1;
+	end
+end
+// synthesis translate_off
+always_ff @(posedge clk) if (PROF && pf_arm && dbg_pd[32] && $test$plusargs("PROFDBG")) $display("PROF %h %h %h", pf_qpc, dbg_pd[15:0], dbg_pd[31:16]);
+// synthesis translate_on
+assign dbg_trap = PROF ? {pf_s[3], pf_s[2], pf_s[1], pf_s[0]} : be_trap;
+
 assign dbg_fe = {dbg_d, 10'd0, consume, qcnt, d_redir_v, redir_v, btb_we, btb_wkind, btb_wslot, btb_wtgt,
                  d_redir_pc, redir_pc, qpc, dbg_pc, dbg_f};
 

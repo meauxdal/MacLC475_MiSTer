@@ -153,6 +153,15 @@ module via6522 (
     reg [7:0] ira = 8'h00;
     reg [7:0] irb = 8'h00;
 
+    // Port A read value: output pins read back the output latch, input pins
+    // the (optionally CA1-latched) pin level, as Port B already does below.
+    // This is MAME's 6522 (input_pa() ORs in m_out_a & m_ddr_a) and the real
+    // chip, whose output pin level is the driven level.  Returning `ira` for
+    // every bit made any read-modify-write of ORA (BSET/BCLR) copy the input
+    // pattern over the output latch.  Ported from MacLC 6c8438ff, where it
+    // broke the Sony driver's PA5/HDSEL toggles.
+    wire [7:0] pra_read = (ira & ~pio_i_ddra) | (pio_i_pra & pio_i_ddra);
+
     reg write_t1c_l;
     reg write_t1c_h;
     reg write_t2c_h;
@@ -412,7 +421,7 @@ module via6522 (
                 end
             end
             4'h1: begin // ORA
-                data_out <= ira;
+                data_out <= pra_read;
 `ifdef VIA_VERBOSE
                 if (ren && $test$plusargs("via_debug"))
                     $display("VIA1 ORA READ: addr=%h ira=%h port_a_c=%h port_a_i=%h pra=%h ddra=%h",
@@ -459,7 +468,7 @@ module via6522 (
                 data_out <= {1'b1, irq_mask};
             end
             4'hF: begin // ORA
-                data_out <= ira;
+                data_out <= pra_read;
 `ifdef VIA_VERBOSE
                 if (ren && $test$plusargs("via_debug"))
                     $display("VIA1 ORA_NH READ: ira=%h port_a_c=%h port_a_i=%h pra=%h ddra=%h",

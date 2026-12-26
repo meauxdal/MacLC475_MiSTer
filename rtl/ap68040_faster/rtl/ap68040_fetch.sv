@@ -38,7 +38,7 @@
 // fetch; a fault on the lookahead after it is speculative, and the back   //
 // end refetches it on demand before it becomes an access error.           //
 //                                                                          //
-// Branch target buffer: 256 entries (BTB_AW) looked up with the F0       //
+// Branch target buffer: 1024 entries (BTB_AW) looked up with the F0      //
 // address; a hit (the long word holds the last word of a branch D1        //
 // predicted taken) ends the chunk at that word, flags it, and sends F0 to //
 // the target in F1 (one bubble): the entry's, or for a return the top of //
@@ -68,6 +68,21 @@ module ap68040_fetch
 	import ap68040_pkg::*, ap68040_upkg::*;
 #(
 	parameter bit BTIC = 1,         // the BTB entries' target words
+	// A fetch is a half-line, four words, from its address to the half-line's
+	// end (MC68040UM 4.7.1: a hit puts the half-line selected by address bit 3
+	// on the instruction bus); 0: a long word, two.  Not with BTIC, whose
+	// target words are a long word: BTIC keeps the long word.
+	parameter bit HLF  = 1,
+	// Both paths of a conditional branch (MC68040UM 1.x: "both execution
+	// paths of the branch are fetched and decoded to minimize refilling of
+	// the instruction pipeline"; 2.1: shadow registers).  D1 asks for the
+	// path it did not choose (alt_req); F0 fetches its half-line in a slot
+	// the stream does not need, F1-F3 carry it marked as a shadow chunk
+	// (predecoded on the way), and F3 keeps it in one of SE entries.  A
+	// back-end redirect for a wrong guess (redir_br) to an entry's address
+	// loads its words into the queue in the redirect's clock, and F0 goes
+	// on at the next half-line.  HLF only.
+	parameter bit SHADOW = 0,
 	parameter logic [2:0] S1_CLASSES = 3'b111,  // second-slot classes marked: {load, An, Dn}
 	parameter logic [3:0] S1_LDMASK  = 4'b1111  // ... of the loads: {TST (Ay), ALU (Ay),Dx, MOVEA.L (Ay),Ax, MOVE (Ay),Dx}
 )(
@@ -76,6 +91,9 @@ module ap68040_fetch
 
 	input  logic        redir_v,      // highest priority
 	input  logic [31:0] redir_pc,
+	input  logic        redir_br,     // ... for a wrong branch or jump guess (SHADOW)
+	input  logic        alt_req,      // D1: a conditional branch's other path (SHADOW)
+	input  logic [31:0] alt_pc,
 	input  logic        d_redir_v,    // decoder (predicted branch)
 	input  logic [31:0] d_redir_pc,
 	input  logic        stop,         // do not start new fetches
@@ -113,6 +131,7 @@ module ap68040_fetch
 	input  logic [30:0] d_ras,        // D1's return stack, its top entry: the
 	input  logic  [2:0] d_ras_tp,     // ... fetch's pointer and top entry are
 	input  logic  [3:0] d_ras_n,      // ... resynchronized on every redirect
+	input  logic        d_ras_xp,     // ... and when D1 pops a spent entry after one
 
 	// DMU: table walks for the I-ATC, I-ATC maintenance, cache invalidation
 	output logic        iw_req,
@@ -138,6 +157,7 @@ module ap68040_fetch
 	output logic        sn_inv_done,
 	output logic        sn_ihit,       // ... and removed a valid line (or the line buffer)
 	output logic [191:0] dbg_f,        // observation only (a system's logic analyser)
+	output logic         dbg_sh_used,
 
 	// BIU client
 	output logic        b_req,
@@ -151,14 +171,25 @@ module ap68040_fetch
 	input  logic        b_rtci
 );
 
-localparam int QN = 8;            // (12: about 2% faster, 100 ALMs more)
+// The queue's words.  F1 to F3 cannot wait, so F0 fetches only while the
+// queue has room for everything on its way (room, below): six words with
+// each stage full.  At 8 that left room for a fetch only with the queue
+// empty, and an instruction of three words or more waited for the fetch
+// pipeline's latency again each time (2.45 clocks for three words, 5.47
+// for five); at 16 the fetch runs without a break, a long word a clock.
+localparam int QN = 16;
 
 // The instruction cache's own geometry, in place of the package's (which
 // the data cache keeps): CSB 8, 16 Kbytes, the largest whose set stays in
 // the page offset (an experiment: does QuickDraw's ROM code miss at 8K?).
-localparam int CSB = 8;
+localparam int CSB = 6;
 localparam int CSH = CSB + 3;
 localparam int CTW = 28 - CSB;
+
+// the fetch's chunk: FW words, a word's place in it FWL bits
+localparam bit HL  = HLF && !BTIC;
+localparam int FW  = HL ? 4 : 2;
+localparam int FWL = HL ? 2 : 1;
 
 wire tc_e  = tc[15] && !mdis;
 wire tc_p  = tc[14];
@@ -177,10 +208,25 @@ logic [15:0]   qw [QN];
 // the words' predecode: D1 reads only the head's, so it is a ring (no
 // shift) with the head in a register (qp0) -- loaded as D1 consumes from
 // the ring, or from F3 when the queue empties into it
-// (two LUT RAM banks by slot parity: F3's two words land in consecutive
+// (FW LUT RAM banks by the slot's low bits: F3's words land in consecutive
 // slots, one per bank, so each bank has one write a cycle)
-(* ramstyle = "MLAB, no_rw_check" *) logic [$bits(pd_t)-1:0] qpr_e [8];
-(* ramstyle = "MLAB, no_rw_check" *) logic [$bits(pd_t)-1:0] qpr_o [8];
+logic [$bits(pd_t)-1:0] qpr_q [FW];     // each bank at the next head's row
+logic [FW-1:0]          qpr_we;
+logic [3-FWL:0]         qpr_wa [FW];
+logic [$bits(pd_t)-1:0] qpr_wd [FW];
+logic                   f3_go;          // F3 moves on this cycle
+logic                   f3_q;           // ... and its words join the queue
+// SHADOW: a redirect loads a shadow entry into the queue (sh_use, sh_e)
+logic                   sh_use;
+logic  [1:0]            sh_e;
+// (the words a matching redirect loads: an entry's, or the shadow chunk
+// in F3 this very clock)
+logic  [2:0]            ld_n;
+logic [15:0]            ld_w [4];
+pd_t                    ld_p [4];
+logic  [3:0]            ld_s, ld_b;
+logic [30:0]            ld_t, ld_pc;
+logic  [3:0]            qh_n;
 logic  [3:0]   qh;             // the ring's head
 pd_t           qp0;
 // synthesis translate_off
@@ -201,10 +247,44 @@ assign q_odd = odd;
 assign pd0   = qp0;
 // the head's predecode as it will be next cycle (qp0's load): D1's
 // attribute ROM reads it a cycle ahead
-wire [3:0] qh_n = qwrap(5'(qh) + {2'b00, consume});        // the head next cycle
+assign qh_n = qwrap(5'(qh) + {2'b00, consume});            // the head next cycle
 pd_t       qpr_rd;
-assign qpr_rd = pd_t'(qh_n[0] ? qpr_o[qh_n[3:1]] : qpr_e[qh_n[3:1]]);
-assign pd0_n = (cnt == {2'b00, consume}) ? f3_p[0] : qpr_rd;
+assign qpr_rd = pd_t'(qpr_q[qh_n[FWL-1:0]]);
+always_comb begin
+	qpr_we = '0;
+	for (int b = 0; b < FW; b++) begin qpr_wa[b] = '0; qpr_wd[b] = '0; end
+	for (int j = 0; j < FW; j++) begin
+		logic [3:0] w;
+		w = qwrap(5'(qh) + cnt + 5'(j));
+		if (3'(j) < f3_n && f3_q && !sh_use) begin
+			qpr_we[w[FWL-1:0]] = 1'b1;
+			qpr_wa[w[FWL-1:0]] = w[3:FWL];
+			qpr_wd[w[FWL-1:0]] = f3_p[j];
+		end
+	end
+	// (the shadow's words at the new head: the queue is emptied by the
+	// redirect, so they take the first slots, one per bank)
+	for (int j = 0; j < FW; j++) begin
+		logic [3:0] w;
+		w = qwrap(5'(qh_n) + 5'(j));
+		if (sh_use && 3'(j) < ld_n) begin
+			qpr_we[w[FWL-1:0]] = 1'b1;
+			qpr_wa[w[FWL-1:0]] = w[3:FWL];
+			qpr_wd[w[FWL-1:0]] = ld_p[j];
+		end
+	end
+end
+genvar gq;
+generate
+	for (gq = 0; gq < FW; gq++) begin : g_qpr
+		(* ramstyle = "MLAB, no_rw_check" *) logic [$bits(pd_t)-1:0] m [16 / FW];
+		always_ff @(posedge clk) if (nreset && qpr_we[gq]) m[qpr_wa[gq]] <= qpr_wd[gq];
+		assign qpr_q[gq] = m[qh_n[3:FWL]];
+	end
+endgenerate
+// (SHADOW: a redirect that loads a shadow entry: its first word's)
+assign pd0_n = sh_use ? ld_p[0] :
+               (cnt == {2'b00, consume} && !f3_alt) ? f3_p[0] : qpr_rd;
 function automatic logic [3:0] qwrap(input logic [4:0] x);   // x mod QN, x < 2*QN
 	qwrap = (x >= 5'(QN)) ? 4'(x - 5'(QN)) : x[3:0];
 endfunction
@@ -224,41 +304,63 @@ assign bt_tgt = {tq[0], 1'b0};
 // F2: the words of a chunk, their table words read (ap68040_pdrom, the
 // words a cycle after their addresses); F3: predecoded from the table
 // words and appended this cycle
-logic  [1:0]  f2_n;
-logic [15:0]  f2_w [2];
+logic  [2:0]  f2_n;
+logic [15:0]  f2_w [FW];
 logic         f2_f, f2_d, f2_a;
-logic  [1:0]  f2_b;            // the word ends a BTB-taken branch
+logic [FW-1:0] f2_b;           // the word ends a BTB-taken branch
 logic [30:0]  f2_t;
-logic  [1:0]  f3_n;
-logic [15:0]  f3_w [2];
-pdw_t         f3_r [2];        // the table's words for f3_w
-pd_t          f3_p [2];
+logic  [2:0]  f3_n;
+logic [15:0]  f3_w [FW];
+pdw_t         f3_r [FW];       // the table's words for f3_w
+pd_t          f3_p [FW];
 logic         f3_f, f3_d, f3_a;
-logic  [1:0]  f3_b;
-logic  [1:0]  f3_s;            // s1_dec(f3_w[i]).v, decoded in F2
+logic [FW-1:0] f3_b;
+logic [FW-1:0] f3_s;           // second-slot marks for the ROM input
 // (each word's s1_dec a named result: Vivado 2023.2 synthesizes the
 // member of a function call's result, `s1_dec(w).v`, as a constant 0 --
 // f3_s_reg removed, no second-slot word ever marked, dual issue off on
 // the board while every simulator paired)
-s1_t          f2_s1 [2];
-always_comb for (int i = 0; i < 2; i++) f2_s1[i] = s1_dec(f2_w[i]);
+s1_t          f2_s1 [FW];
+logic [15:0] pd_in [FW];
+always_comb for (int i = 0; i < FW; i++) f2_s1[i] = s1_dec(pd_in[i]);
 // a second-slot load's kind, for S1_LDMASK: 0 MOVE (Ay),Dx, 1 MOVEA.L (Ay),Ax,
 // 2 ADD/SUB/AND/OR/CMP (Ay),Dx, 3 TST (Ay)
 function automatic logic [1:0] s1_ldk(input s1_t s);
 	s1_ldk = !s.d_v && s.op == S1_MOV ? 2'd3 : s.op != S1_MOV ? 2'd2 : s.d_reg[3] ? 2'd1 : 2'd0;
 endfunction
 logic [30:0]  f3_t;
-ap68040_pdrom pdrom (.clk(clk), .a0(f2_w[0][15:3]), .a1(f2_w[1][15:3]), .q0(f3_r[0]), .q1(f3_r[1]));
+// SHADOW: the shadow entries, the requests waiting for F0, and the shadow
+// chunk's marks in F1-F3
+localparam int SE = 4;
+logic [SE-1:0] sh_v;
+logic [30:0]   sh_pc [SE];
+logic  [2:0]   sh_n  [SE];
+logic [15:0]   sh_w  [SE][FW];
+pd_t           sh_p  [SE][FW];
+logic [FW-1:0] sh_s  [SE];
+logic [FW-1:0] sh_b  [SE];     // the word that ends a branch the BTB takes (plain branches)
+logic [30:0]   sh_t  [SE];     // ... its target
+logic  [1:0]   sh_rr;          // the next entry to fill
+logic  [1:0]   sh_blk;         // clocks a capture is refused after an invalidation
+logic  [1:0]   ap_v;           // requests (a FIFO of two)
+logic [30:0]   ap_pc [2];
+logic          f1_alt, f2_alt, f3_alt;
+logic  [1:0]   f1_ai, f2_ai, f3_ai;
 genvar gp;
 generate
-	for (gp = 0; gp < 2; gp++) begin : g_pd
+	// (a table per pair of words: it has two reads)
+	for (gp = 0; gp < FW / 2; gp++) begin : g_pdrom
+		ap68040_pdrom pdrom (.clk(clk), .a0(pd_in[2*gp][15:3]), .a1(pd_in[2*gp+1][15:3]),
+		                     .q0(f3_r[2*gp]), .q1(f3_r[2*gp+1]));
+	end
+	for (gp = 0; gp < FW; gp++) begin : g_pd
 		ap68040_predec pd (.op(f3_w[gp]), .w(f3_r[gp]), .pd(f3_p[gp]));
 		// synthesis translate_off
 		// (the table form against the parallel pattern decoder)
 		pd_t pd_ref;
 		ap68040_predec_pla pdr (.op(f3_w[gp]), .pd(pd_ref));
 		always_ff @(posedge clk)
-			if (nreset && f3_n > 2'(gp) && f3_p[gp] !== pd_ref) begin
+			if (nreset && f3_n > 3'(gp) && f3_p[gp] !== pd_ref) begin
 				$display("FAIL: fetch: the table predecode of %04x is %h, the pattern decoder's %h", f3_w[gp], f3_p[gp], pd_ref);
 				$finish;
 			end
@@ -270,6 +372,11 @@ endgenerate
 // I-ATC
 //--------------------------------------------------------------------------
 logic [31:0] fpc;              // F0 fetch address (A0 clear)
+// A redirect's own clock is the F0 of its target: the lookups below take the
+// target's address then (fa), and F1 has it the clock after -- where the
+// redirect first loaded fpc and F0 ran a clock later.  One clock off every
+// redirect; the address is a flip-flop's either way (rf0, below).
+logic [31:0] fa;
 
 // BTB: one array per word of the long word (a branch ending at word 0,
 // one ending at word 1), each valid, tag, kind, target[31:1]: two taken
@@ -279,25 +386,39 @@ localparam int BTB_DW = 1 + BTB_TW + 2 + 31;
 logic [31:0] f1_pc;              // F1's address
 // (block RAM: F0 presents fpc, F1 compares with f1_pc; an entry D1 writes
 // at the edge F0's read registers it is not trusted -- no prediction)
-logic [BTB_DW-1:0] btb_q0, btb_q1, btb_q;
+// (a half-line's fetch: four arrays of half the rows, the entry's row
+// PC[BTB_AW+1:3] and its array PC[2:1] -- the same entries, the same tags)
+localparam int BTB_RW = BTB_AW + 1 - FWL;
+logic [BTB_DW-1:0] btb_qa [FW];
+logic [BTB_DW-1:0] btb_q;
 logic        btb_cf;
-ap68040_sdpr #(.AW(BTB_AW), .DW(BTB_DW)) btb0 (
-	.clk(clk), .we(btb_we && !btb_wslot), .waddr(btb_wi),
-	.wdata({btb_wv, btb_wtag, btb_wkind, btb_wtgt}),
-	.raddr(fpc[BTB_AW+1:2]), .q(btb_q0)
-);
-ap68040_sdpr #(.AW(BTB_AW), .DW(BTB_DW)) btb1 (
-	.clk(clk), .we(btb_we && btb_wslot), .waddr(btb_wi),
-	.wdata({btb_wv, btb_wtag, btb_wkind, btb_wtgt}),
-	.raddr(fpc[BTB_AW+1:2]), .q(btb_q1)
-);
-always_ff @(posedge clk) btb_cf <= btb_we && (btb_wi == fpc[BTB_AW+1:2]);
-// the first branch of the fetch: word 0's when the fetch starts there
-wire btb_hit0 = !btb_cf && btb_q0[BTB_DW-1] && btb_q0[BTB_DW-2 -: BTB_TW] == f1_pc[31:BTB_AW+2] && !f1_pc[1];
-wire btb_hit1 = !btb_cf && btb_q1[BTB_DW-1] && btb_q1[BTB_DW-2 -: BTB_TW] == f1_pc[31:BTB_AW+2];
-wire btb_hit  = btb_hit0 || btb_hit1;
-wire btb_qslot = !btb_hit0;
-assign btb_q   = btb_hit0 ? btb_q0 : btb_q1;
+wire [BTB_RW-1:0] btb_wa = btb_wi[BTB_AW-1 -: BTB_RW];
+wire [BTB_RW-1:0] btb_ra = fa[BTB_AW+1 -: BTB_RW];
+wire [FWL-1:0]    btb_ws = FWL'({btb_wi[0], btb_wslot});
+genvar gb;
+generate
+	for (gb = 0; gb < FW; gb++) begin : g_btb
+		ap68040_sdpr #(.AW(BTB_RW), .DW(BTB_DW)) btb (
+			.clk(clk), .we(btb_we && btb_ws == FWL'(gb)), .waddr(btb_wa),
+			.wdata({btb_wv, btb_wtag, btb_wkind, btb_wtgt}),
+			.raddr(btb_ra), .q(btb_qa[gb])
+		);
+	end
+endgenerate
+always_ff @(posedge clk) btb_cf <= btb_we && (btb_wa == btb_ra);
+// the first branch of the fetch: the first that ends at or after its start
+logic           btb_hit;
+logic [FWL-1:0] btb_hslot;
+always_comb begin
+	btb_hit = 1'b0; btb_hslot = '0;
+	for (int i = FW - 1; i >= 0; i--)
+		if (!btb_cf && btb_qa[i][BTB_DW-1] && btb_qa[i][BTB_DW-2 -: BTB_TW] == f1_pc[31:BTB_AW+2] &&
+		    FWL'(i) >= f1_pc[FWL:1]) begin
+			btb_hit = 1'b1; btb_hslot = FWL'(i);
+		end
+end
+wire btb_qslot = btb_hslot[0];           // (the target words': BTIC, a long word)
+assign btb_q   = btb_qa[btb_hslot];
 
 // the target words: {S, target[31:1], the long word} per entry in block
 // RAM beside the BTB's (read with it), their valid bits in LUT RAM
@@ -378,7 +499,7 @@ logic        atc_hit;
 atce_t       atc_e;
 ap68040_atc #(.SAME_SEARCH(0)) iatc (
 	.clk(clk), .nreset(nreset), .p8k(tc_p),
-	.la(iatc_flush_page ? iatc_flush_la : fpc),
+	.la(iatc_flush_page ? iatc_flush_la : fa),
 	.fc2(iatc_flush_page ? iatc_flush_fc2 : smode), .set_m(4'd0),
 	.hit(atc_hit), .ent(atc_e), .hv(), .wpa(),
 	.la_d(32'd0), .fc2_d(1'b0), .set_d(4'd0), .hv_d(), .wpa_d(),
@@ -415,7 +536,7 @@ logic          c_we;
 logic [CSB-1:0] c_waddr;
 logic  [1:0]   c_wway;
 logic [CTW-1:0] c_wtag;
-logic [31:0]   cd [4];        // each way's long word at F1's address
+logic [63:0]   cd [4];        // each way's long word (half-line: HL) at F1's address
 logic [23:0]   ct [4];
 
 logic [31:0] m_cw;               // the fill's first long word (the one fetched)
@@ -440,10 +561,25 @@ wire [3:0] c_we_w  = c_we  ? 4'b0001 << c_wway : 4'b0000;
 genvar gw;
 generate
 	for (gw = 0; gw < 4; gw++) begin : g_way
-		ap68040_sdp_be #(.AW(CSB+2), .NB(4), .OREG(0)) dram (
-			.clk(clk), .we(c_dwe_w[gw]), .waddr({m_pa[CSH:4], b_rbeat}),
-			.wbe(4'hF), .wdata(b_rdata), .raddr(fpc[CSH:2]), .oce(1'b1), .q(cd[gw])
-		);
+		if (HL) begin : g_hl
+			// a half-line per address ({set, A3}), its long words in two
+			// memories: a beat is written to its own
+			ap68040_sdp_be #(.AW(CSB+1), .NB(4), .OREG(0)) dram_h (
+				.clk(clk), .we(c_dwe_w[gw] && !b_rbeat[0]), .waddr({m_pa[CSH:4], b_rbeat[1]}),
+				.wbe(4'hF), .wdata(b_rdata), .raddr(fa[CSH:3]), .oce(1'b1), .q(cd[gw][63:32])
+			);
+			ap68040_sdp_be #(.AW(CSB+1), .NB(4), .OREG(0)) dram_l (
+				.clk(clk), .we(c_dwe_w[gw] && b_rbeat[0]), .waddr({m_pa[CSH:4], b_rbeat[1]}),
+				.wbe(4'hF), .wdata(b_rdata), .raddr(fa[CSH:3]), .oce(1'b1), .q(cd[gw][31:0])
+			);
+		end
+		else begin : g_lw
+			ap68040_sdp_be #(.AW(CSB+2), .NB(4), .OREG(0)) dram (
+				.clk(clk), .we(c_dwe_w[gw]), .waddr({m_pa[CSH:4], b_rbeat}),
+				.wbe(4'hF), .wdata(b_rdata), .raddr(fa[CSH:2]), .oce(1'b1), .q(cd[gw][31:0])
+			);
+			assign cd[gw][63:32] = 32'd0;
+		end
 		ap68040_sdp_be #(.AW(CSB), .NB(3), .OREG(0)) tram (
 			.clk(clk), .we(c_we_w[gw]), .waddr(c_waddr),
 			.wbe(3'b111), .wdata(24'(c_wtag)), .raddr(c_raddr), .oce(1'b1), .q(ct[gw])
@@ -469,7 +605,7 @@ logic        fnew;             // the next F0 starts a redirected stream
 logic        f1_v;
 logic        f1_btok;           // F0 had room for a taken branch's target
 wire         f1_bt    = f1_btok && btb_hit;   // the BTB hit (in F1)
-wire         f1_bslot = btb_qslot;            // ... where the branch ends
+wire [FWL-1:0] f1_bslot = btb_hslot;          // ... where the branch ends
 wire   [1:0] f1_bkind = btb_q[32:31];
 wire  [30:0] f1_btgt  = btb_q[30:0];
 logic        f1_s, f1_dem;
@@ -499,6 +635,45 @@ logic [31:0] inv_pa;
 
 wire        redir_any = redir_v || d_redir_v;
 wire [31:0] redir_npc = redir_v ? redir_pc : d_redir_pc;
+// SHADOW: a back-end redirect for a wrong guess to a shadow entry's address
+// (the entries hold words as the cache answered them in this mode: every
+// other back-end redirect, and anything that can change what the cache or
+// the translation answers, empties them)
+logic [SE-1:0] sh_m;
+always_comb begin
+	sh_e = 2'd0;
+	for (int e = 0; e < SE; e++) begin
+		sh_m[e] = sh_v[e] && sh_pc[e] == redir_pc[31:1];
+		if (sh_m[e]) sh_e = 2'(e);
+	end
+end
+// (the shadow chunk in F3 matches as well: it would be an entry next clock)
+wire        f3m    = f3_alt && f3_n != 3'd0 && sh_blk == 2'd0 && sh_pc[f3_ai] == redir_pc[31:1];
+wire        sh_hit = SHADOW && redir_v && redir_br && ((sh_m != '0) || f3m);
+always_comb begin
+	ld_n  = f3m ? f3_n : sh_n[sh_e];
+	ld_s  = f3m ? f3_s : sh_s[sh_e];
+	ld_b  = f3m ? f3_b : sh_b[sh_e];
+	ld_t  = f3m ? f3_t : sh_t[sh_e];
+	ld_pc = sh_pc[f3m ? f3_ai : sh_e];
+	for (int i = 0; i < FW; i++) begin
+		ld_w[i] = f3m ? f3_w[i] : sh_w[sh_e][i];
+		ld_p[i] = f3m ? f3_p[i] : sh_p[sh_e][i];
+	end
+end
+// (the half-line after the entry's: its words ran to its half-line's end)
+wire [31:0] sh_nx  = (ld_b != '0) ? {ld_t, 1'b0} :
+                     {ld_pc[30:2], 3'b000} + 32'd8;
+// (or the target of a branch the BTB took inside it, where its words end)
+logic       alt_go;            // F0 fetches a shadow chunk (below)
+// Use the discarded sequential lookup for the predicted target. A miss
+// in F1 cancels this lookup just as it cancels a sequential fetch.
+wire [30:0] pred_pc = f1_bkind == 2'd2 ? fras[fras_tp] : f1_btgt;
+wire pred_lookup = HL && !BTIC && f1_v && !f1_alt && f1_bt &&
+                   (f1_bkind != 2'd2 || fras_n != 0);
+wire [31:0] stream_pc = pred_lookup ? {pred_pc, 1'b0} : fpc;
+assign      fa = redir_any ? (sh_use ? sh_nx : {redir_npc[31:1], 1'b0}) :
+                 alt_go    ? {ap_pc[0], 1'b0} : stream_pc;
 
 //--------------------------------------------------------------------------
 // F1 evaluation
@@ -506,7 +681,9 @@ wire [31:0] redir_npc = redir_v ? redir_pc : d_redir_pc;
 logic        x_ok, x_flt, x_walk, x_cach, x_hit;
 logic [31:0] x_pa;
 logic  [1:0] x_cm, x_upa, x_way;
-logic [31:0] x_chunk;
+logic [63:0] x_hl;             // the hit way's long word (HL: half-line)
+logic [31:0] x_chunk;          // the long word at F1's address
+logic [15:0] x_w [FW];         // the chunk's words, by their place in it
 logic  [3:0] x_mj;
 // the ITT matches are formed in F0 (the TTRs change only by MOVEC, which
 // serializes and refetches), so F1 starts from them
@@ -554,11 +731,26 @@ always_comb begin
 	x_hit  = x_hit && x_cach;
 	// (the chunk by the one-hot match, AND-OR: no encoded way on the path;
 	// at most one way holds a line)
-	x_chunk = '0;
-	for (int i = 0; i < 4; i++) if (x_mj[i]) x_chunk = x_chunk | cd[i];
+	x_hl = '0;
+	for (int i = 0; i < 4; i++) if (x_mj[i]) x_hl = x_hl | cd[i];
+	x_chunk = (HL && !f1_pc[2]) ? x_hl[63:32] : x_hl[31:0];
+	for (int i = 0; i < FW; i++) x_w[i] = x_hl[(FW-1-i)*16 +: 16];
 end
+// the chunk F1 delivers: from its address to the chunk's end, or to the
+// last word of the branch the BTB takes
+wire [FWL-1:0] f1_o   = f1_pc[FWL:1];
+wire     [2:0] f1_nsq = 3'(FW) - 3'(f1_o);
+wire     [2:0] f1_ntk = 3'(f1_bslot) - 3'(f1_o) + 3'd1;
 wire f1_go      = f1_v && !redir_any;
-wire f1_deliver = f1_go && x_hit;
+wire f1_deliver = f1_go && x_hit && !f1_alt;
+// F1 holds a stream chunk with a BTB hit: F0's sequential fetch of this
+// clock is dropped -- F1 sends F0 to the target (a hit) or rolls it back (a
+// miss) -- so a shadow fetch there costs the stream nothing.  (Not from the
+// cache's tag compare: that would sit in front of F0's address.  A return
+// with the fetch's stack empty is the one case the stream goes on.)
+wire f1_btk     = f1_go && !f1_alt && f1_bt;
+// a shadow chunk that hits goes on to F2; anything else drops it
+wire f1_adlv    = f1_go && x_hit && f1_alt;
 // the hit entry has words, for this mode
 wire [63:0] tw_q   = btb_qslot ? tw_q1 : tw_q0;
 wire        tw_hit = BTIC && !tw_cf && (btb_qslot ? twq1 : twq0) &&
@@ -571,18 +763,63 @@ wire tw_fill = BTIC && pf_v && f1_deliver && f1_pc[31:1] == pf_t && !btb_hit && 
 //--------------------------------------------------------------------------
 // F0 issue: room for this chunk and those in flight
 //--------------------------------------------------------------------------
-wire [5:0] inflight0 = (f1_v ? 6'd2 : 6'd0) + {4'd0, f2_n} + {4'd0, f3_n};
+wire [5:0] inflight0 = (f1_v ? 6'(FW) : 6'd0) + {3'd0, f2_n} + {3'd0, f3_n};
 wire [5:0] inflight  = inflight0 + (tj_v ? 6'd2 : 6'd0);
 // the target FIFO cannot overflow: count the flagged words on their way
-wire       bt_room  = ({1'b0, tq_n} + {3'd0, f1_v && f1_bt} + {3'd0, |f2_b} + {3'd0, |f3_b}) < 4'd4;
-wire       room     = {1'b0, cnt} + inflight <= 6'(QN - 2);
+// (a shadow chunk's flag goes to its entry, not the list)
+wire       bt_room  = ({1'b0, tq_n} + {3'd0, f1_v && f1_bt && !f1_alt} + {3'd0, |f2_b && !f2_alt} +
+                       {3'd0, |f3_b && !f3_alt}) < 4'd4;
+// (HL: F3 waits when the queue cannot take its words, so F0 needs room
+// only for the words ahead of its own chunk -- which then is the one chunk
+// that can wait, with nothing behind it)
+wire       room     = {1'b0, cnt} + inflight <= (HL ? 6'(QN) : 6'(QN - 2));
+// F3's words join the queue (HL: when they fit)
+wire [4:0] keep_w   = cnt - {2'b00, consume};
+assign     f3_go    = !HL || f3_alt || ({1'b0, keep_w} + {3'd0, f3_n} <= 6'(QN));
+// (a shadow chunk in F3 goes to its entry, never into the queue)
+assign     f3_q     = f3_go && !f3_alt;
+// An empty F2 lets a cache hit address the predecode ROM directly.
+// A stalled F3 has neither F1 nor F2 behind it. Repeat its ROM address
+// without putting the decoder's consume count on the address path.
+wire direct_pd = HL && !BTIC && f2_n == 0;
+always_comb for (int i = 0; i < FW; i++)
+	pd_in[i] = direct_pd && f1_v ? x_w[FWL'(f1_o + FWL'(i))] :
+	           f2_n != 0 ? f2_w[i] : f3_w[i];
 // target words wait for room as a fetch would (F0 waits behind them)
-wire       tj_go    = tj_v && ({1'b0, cnt} + inflight0 <= 6'(QN - 2));
+wire       tj_go    = tj_v && f3_go && ({1'b0, cnt} + inflight0 <= 6'(QN - 2));
 // a snooped invalidation goes first (the snooper has priority, 4.5)
-wire       f0_go    = (st == S_RUN) && !odd && !stop && !redir_any &&
-                      !iatc_flush_page && !inv_busy && !sn_inv && room;
+// (and F0 waits for a place in the target FIFO: a fetch issued without one
+// could not take a BTB hit, ran on past the branch and was redirected by the
+// decoder -- with half-line fetches a short loop got far enough ahead to
+// meet that every fourth turn in the queue)
+wire       f0_go_s  = (st == S_RUN) && !odd && !stop && !redir_any &&
+                      !iatc_flush_page && !inv_busy && !sn_inv && room && (bt_room || !HL);
+// SHADOW: a request takes F0 in a slot the stream does not need: F1 drops
+// F0's fetch this clock (f1_btk), the stream would not fetch, or the queue
+// holds four words already.  Taking the stream's slot otherwise costs it a
+// clock every time an instruction straddles a half-line after a branch
+// target (64 taken BNE.W in a row: 2.14 -> 2.42 clocks; Norton's Branches
+// -1%).  It needs the same room, as its chunk passes F2 and F3 (it does not
+// join the queue).
+assign     alt_go   = SHADOW && HL && ap_v[0] && (st == S_RUN) && !stop && !redir_any &&
+                      !iatc_flush_page && !inv_busy && !sn_inv && room &&
+                      (f1_btk || !f0_go_s || cnt >= 5'd4);
+wire       f0_go    = f0_go_s && !alt_go;
+// A short loop can straddle a line. Leave branches to this set or the
+// preceding set on the normal path. Keep this check off the RAM address.
+wire [CSB-1:0] pred_set = f1_btgt[CSH-1:3];
+wire pred_accept = pred_lookup && f0_go &&
+                   (f1_bkind != 0 || (pred_set != f1_pc[CSH:4] &&
+                                      pred_set != f1_pc[CSH:4] - 1'b1));
+// the redirect's clock as its target's F0 (the queue and the target list
+// are emptied by the redirect itself: there is room)
+wire       rf0      = redir_any && (st == S_RUN) && !redir_npc[0] && !stop &&
+                      !iatc_flush_page && !inv_busy && !sn_inv;
+assign     sh_use   = sh_hit && rf0;
 
-assign c_raddr = inv_busy ? inv_i[CSB-1:0] : fpc[CSH:4];
+assign dbg_sh_used = sh_use;
+
+assign c_raddr = inv_busy ? inv_i[CSB-1:0] : fa[CSH:4];
 
 //--------------------------------------------------------------------------
 // BIU request
@@ -643,9 +880,9 @@ always_ff @(posedge clk) begin
 		qs    <= '0; f3_s <= '0;
 		for (int i = 0; i < 4; i++) tq[i] <= '0;
 		f2_n  <= '0; f2_f <= 1'b0; f2_d <= 1'b0; f2_a <= 1'b0;
-		for (int i = 0; i < 2; i++) f2_w[i] <= '0;
+		for (int i = 0; i < FW; i++) f2_w[i] <= '0;
 		f3_n  <= '0; f3_f <= 1'b0; f3_d <= 1'b0; f3_a <= 1'b0;
-		for (int i = 0; i < 2; i++) f3_w[i] <= '0;
+		for (int i = 0; i < FW; i++) f3_w[i] <= '0;
 		m_tci <= 1'b0;
 		busy  <= 1'b0; stale <= 1'b0; b_req_r <= 1'b0;
 		m_la  <= '0; m_pa <= '0; m_upa <= '0; m_s <= 1'b0; m_dem <= 1'b0; m_ci <= 1'b0;
@@ -664,6 +901,10 @@ always_ff @(posedge clk) begin
 		for (int i = 0; i < QN; i++) qw[i] <= '0;
 		qh  <= '0;
 		qp0 <= '0;
+		sh_v <= '0; sh_rr <= '0; sh_blk <= '0; ap_v <= '0;
+		f1_alt <= 1'b0; f2_alt <= 1'b0; f3_alt <= 1'b0;
+		f1_ai <= '0; f2_ai <= '0; f3_ai <= '0;
+		for (int i = 0; i < 2; i++) ap_pc[i] <= '0;
 	end
 	else begin
 		logic [4:0] keep;
@@ -682,7 +923,22 @@ always_ff @(posedge clk) begin
 			logic [4:0] k;
 			src = 6'(i) + {3'b000, consume};
 			k   = 5'(i) - keep;
-			if (5'(i) < keep) begin
+			if (sh_use && i < FW) begin
+				// a redirect that loads a shadow entry: its words are the
+				// queue.  Written here, not again in the redirect's block
+				// below: Verilator 5.032 commits that later write before
+				// this one, so the head kept the old word and a DBRA's
+				// fall-through ran the wrong instruction (the hardware
+				// follows the source order; one write is clearer anyway)
+				// synthesis translate_off
+				qps[i] <= ld_p[i];
+				// synthesis translate_on
+				qw[i] <= ld_w[i];
+				qf[i] <= 1'b0; qd[i] <= 1'b0; qa[i] <= 1'b0;
+				qb[i] <= ld_b[i];
+				qs[i] <= ld_s[i];
+			end
+			else if (5'(i) < keep) begin
 				// synthesis translate_off
 				qps[i] <= qps[src[4:0]];
 				// synthesis translate_on
@@ -693,32 +949,23 @@ always_ff @(posedge clk) begin
 				qb[i] <= qb[src[4:0]];
 				qs[i] <= qs[src[4:0]];
 			end
-			else if (k < {3'b000, f3_n}) begin
+			else if (k < {2'b00, f3_n} && f3_q) begin
 				// synthesis translate_off
-				qps[i] <= f3_p[k[0]];
+				qps[i] <= f3_p[k[FWL-1:0]];
 				// synthesis translate_on
-				qw[i] <= f3_w[k[0]];
+				qw[i] <= f3_w[k[FWL-1:0]];
 				qf[i] <= f3_f;
 				qd[i] <= f3_d;
 				qa[i] <= f3_a;
-				qb[i] <= f3_b[k[0]];
-				qs[i] <= f3_s[k[0]];
+				qb[i] <= f3_b[k[FWL-1:0]];
+				qs[i] <= f3_s[k[FWL-1:0]];
 			end
 		end
-		cnt   <= keep + {3'b000, f3_n};
+		cnt   <= keep + (f3_q ? {2'b00, f3_n} : 5'd0);
 		// the predecode ring: appended at head + count (wherever D1's
 		// consume puts the head), the head moved by consume
 		begin
-			// (one write statement per bank, the word by the slot's parity:
-			// two statements read as two write ports and keep it in logic)
-			logic [3:0] w0, w1;
-			logic       we_e, we_o;
-			w0 = qwrap(5'(qh) + cnt);
-			w1 = qwrap(5'(qh) + cnt + 5'd1);
-			we_e = (f3_n != 2'd0 && !w0[0]) || (f3_n == 2'd2 && !w1[0]);
-			we_o = (f3_n != 2'd0 &&  w0[0]) || (f3_n == 2'd2 &&  w1[0]);
-			if (we_e) qpr_e[w0[0] ? w1[3:1] : w0[3:1]] <= w0[0] ? f3_p[1] : f3_p[0];
-			if (we_o) qpr_o[w0[0] ? w0[3:1] : w1[3:1]] <= w0[0] ? f3_p[0] : f3_p[1];
+			// (the banks' writes: g_qpr)
 			qh  <= qh_n;
 			qp0 <= pd0_n;
 		end
@@ -742,27 +989,41 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 				for (int i = 0; i < 3; i++) tqn[i] = tqn[i + 1];
 				n = n - 3'd1;
 			end
-			if (f3_n != 2'd0 && f3_b != 2'b00 && n != 3'd4) begin
+			if (f3_n != 3'd0 && f3_q && f3_b != '0 && n != 3'd4) begin
 				tqn[n[1:0]] = f3_t;
 				n = n + 3'd1;
 			end
+			// (a redirect that loads a shadow entry: its branch's target, here
+			// for the same reason as the queue's words)
+			if (sh_use) tqn[0] = ld_t;
 			for (int i = 0; i < 4; i++) tq[i] <= tqn[i];
 			tq_n <= n;
 		end
-		f3_n  <= f2_n;
-		f3_f  <= f2_f; f3_d <= f2_d; f3_a <= f2_a;
-		f3_b  <= f2_b; f3_t <= f2_t;
-		for (int i = 0; i < 2; i++) f3_w[i] <= f2_w[i];
-		for (int i = 0; i < 2; i++)
-			f3_s[i] <= f2_s1[i].v && (f2_s1[i].ld ? S1_CLASSES[2] && S1_LDMASK[s1_ldk(f2_s1[i])] :
-			                          f2_s1[i].agop ? S1_CLASSES[1] : S1_CLASSES[0]);
+		if (f3_go) begin
+			f3_n  <= f2_n;
+			f3_alt <= f2_alt;
+			f3_ai  <= f2_ai;
+			f3_f  <= f2_f; f3_d <= f2_d; f3_a <= f2_a;
+			f3_b  <= f2_b; f3_t <= f2_t;
+			for (int i = 0; i < FW; i++) f3_w[i] <= pd_in[i];
+			for (int i = 0; i < FW; i++)
+				f3_s[i] <= f2_s1[i].v && (f2_s1[i].ld ? S1_CLASSES[2] && S1_LDMASK[s1_ldk(f2_s1[i])] :
+				                          f2_s1[i].agop ? S1_CLASSES[1] : S1_CLASSES[0]);
+		end
+		// synthesis translate_off
+		else if (f2_n != 3'd0 || f1_v) begin
+			$display("FAIL: fetch: F3 waits for the queue with a chunk behind it");
+			$finish;
+		end
+		// synthesis translate_on
 		f2_n  <= '0;
 		f2_b  <= '0;
+		f2_alt <= 1'b0;
 		// the target words of the BTB-taken branch F1 delivered (when
 		// there is room for them)
 		if (tj_go) begin
 			tj_v    <= 1'b0;
-			f2_n    <= tj_n2 ? 2'd2 : 2'd1;
+			f2_n    <= tj_n2 ? 3'd2 : 3'd1;
 			f2_w[0] <= tj_n2 ? tj_w[31:16] : tj_w[15:0];
 			f2_w[1] <= tj_w[15:0];
 			f2_f <= 1'b0; f2_d <= 1'b0; f2_a <= 1'b0;
@@ -780,31 +1041,91 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 		//------------------------------------------------------------------
 		f1_v  <= 1'b0;
 		f1_btok <= 1'b0;
+		f1_alt <= 1'b0;
 		if (f0_go) begin
 			f1_v   <= 1'b1;
 			f1_btok <= bt_room;
-			f1_pc  <= fpc;
+			f1_pc  <= stream_pc;
 			f1_s   <= smode;
-			f1_tt0 <= ttr_hit(itt0, fpc, smode);
-			f1_tt1 <= ttr_hit(itt1, fpc, smode);
+			f1_tt0 <= ttr_hit(itt0, stream_pc, smode);
+			f1_tt1 <= ttr_hit(itt1, stream_pc, smode);
 			f1_tce <= tc_e;
 			f1_dem <= fnew;
 			f1_hit <= atc_hit;
 			f1_e   <= atc_e;
 			fnew   <= 1'b0;
-			fpc    <= {fpc[31:2], 2'b00} + 32'd4;
+			fpc    <= HL ? {stream_pc[31:3], 3'b000} + 32'd8 : {stream_pc[31:2], 2'b00} + 32'd4;
+		end
+		// SHADOW: a request's half-line into an entry (the stream's fpc and
+		// demand marks untouched)
+		if (alt_go) begin
+			f1_v    <= 1'b1;
+			f1_alt  <= 1'b1;
+			f1_ai   <= sh_rr;
+			f1_btok <= 1'b1;
+			f1_pc   <= fa;
+			f1_s    <= smode;
+			f1_tt0  <= ttr_hit(itt0, fa, smode);
+			f1_tt1  <= ttr_hit(itt1, fa, smode);
+			f1_tce  <= tc_e;
+			f1_dem  <= 1'b0;
+			f1_hit  <= atc_hit;
+			f1_e    <= atc_e;
+			sh_v[sh_rr]  <= 1'b0;
+			sh_pc[sh_rr] <= ap_pc[0];
+			sh_rr   <= sh_rr + 2'd1;
+		end
+		// the requests: D1 pushes, F0 pops
+		begin
+			logic [1:0]  v;
+			logic [30:0] a0, a1;
+			logic        dup;
+			logic [SE-1:0] held;
+			// (a request for a path already held, on its way or waiting is
+			// dropped: a loop asks for the same one every turn)
+			held = sh_v;
+			if (f1_v && f1_alt)          held[f1_ai] = 1'b1;
+			if (f2_alt && f2_n != 3'd0)  held[f2_ai] = 1'b1;
+			if (f3_alt && f3_n != 3'd0)  held[f3_ai] = 1'b1;
+			dup = (ap_v[0] && ap_pc[0] == alt_pc[31:1]) || (ap_v[1] && ap_pc[1] == alt_pc[31:1]);
+			for (int e = 0; e < SE; e++) if (held[e] && sh_pc[e] == alt_pc[31:1]) dup = 1'b1;
+			v = ap_v; a0 = ap_pc[0]; a1 = ap_pc[1];
+			if (alt_go) begin v = {1'b0, v[1]}; a0 = a1; end
+			if (SHADOW && alt_req && !alt_pc[0] && !dup) begin
+				if (!v[0])      begin v[0] = 1'b1; a0 = alt_pc[31:1]; end
+				else if (!v[1]) begin v[1] = 1'b1; a1 = alt_pc[31:1]; end
+			end
+			ap_v <= v; ap_pc[0] <= a0; ap_pc[1] <= a1;
 		end
 
 		//------------------------------------------------------------------
-		// F1: a hit goes to F2; anything else to the miss engine, and F0
-		// rolls back to the missed address
+		// F1: deliver hits in order. A shadow cannot move the return stack.
 		//------------------------------------------------------------------
-		if (f1_deliver) begin
-			f2_n    <= f1_pc[1] ? 2'd1 : 2'd2;
-			f2_w[0] <= f1_pc[1] ? x_chunk[15:0] : x_chunk[31:16];
-			f2_w[1] <= x_chunk[15:0];
-			f2_f <= 1'b0; f2_d <= 1'b0; f2_a <= 1'b0;
-			if (f1_bt && !(f1_bkind == 2'd2 && fras_n == 4'd0)) begin
+		if (f1_adlv || f1_deliver) begin
+			logic take;
+			logic [30:0] t;
+			logic [FW-1:0] flags;
+			take = f1_bt && (f1_alt ? f1_bkind == 2'd0 : !(f1_bkind == 2'd2 && fras_n == 4'd0));
+			t = pred_pc;
+			flags = take ? FW'(1) << (f1_ntk - 3'd1) : '0;
+			if (direct_pd) begin
+				f3_n <= take ? f1_ntk : f1_nsq;
+				f3_alt <= f1_alt;
+				f3_ai <= f1_ai;
+				f3_f <= 1'b0; f3_d <= 1'b0; f3_a <= 1'b0;
+				f3_b <= flags;
+				f3_t <= t;
+			end
+			else begin
+				f2_n <= take ? f1_ntk : f1_nsq;
+				for (int i = 0; i < FW; i++) f2_w[i] <= x_w[FWL'(f1_o + FWL'(i))];
+				f2_alt <= f1_alt;
+				f2_ai <= f1_ai;
+				f2_f <= 1'b0; f2_d <= 1'b0; f2_a <= 1'b0;
+				f2_b <= flags;
+				f2_t <= t;
+			end
+			if (take && !f1_alt) begin
 				// a predicted taken branch ends in this chunk: the words up
 				// to its last, that one flagged; F0 goes to the target (a
 				// return's from the stack) and its sequential fetch of this
@@ -813,18 +1134,18 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 				// (where D1 looks for a companion), the rest go to F2 next
 				// (or once there is room), and F0 to the long word after
 				// them; without, the first fetch at the target fills them
-				logic [30:0] t;
-				logic        tu, one;
-				t   = (f1_bkind == 2'd2) ? fras[fras_tp] : f1_btgt;
+				logic tu, one;
 				tu  = tw_hit && f1_bkind != 2'd2;
-				one = f1_pc[1] || !f1_bslot;
-				f2_n <= (one && !tu) ? 2'd1 : 2'd2;
-				f2_b <= one ? 2'b01 : 2'b10;
-				if (one) f2_w[1] <= t[0] ? tw_lw[15:0] : tw_lw[31:16];
-				f2_t <= t;
-				f1_v <= 1'b0;
-				f1_btok <= 1'b0;
-				fpc  <= tu ? {t[30:1] + 30'd1, 2'b00} : {t, 1'b0};
+				one = (f1_ntk == 3'd1);
+				if (one && tu) begin
+					f2_n <= 3'd2;
+					f2_w[1] <= t[0] ? tw_lw[15:0] : tw_lw[31:16];
+				end
+				// A shadow lookup still has priority over the predicted target.
+				if (!pred_accept) begin
+					if (!alt_go) begin f1_v <= 1'b0; f1_btok <= 1'b0; end
+					fpc <= tu ? {t[30:1] + 30'd1, 2'b00} : {t, 1'b0};
+				end
 				fnew <= 1'b0;
 				tj_v  <= tu && !(one && t[0]);
 				tj_n2 <= !t[0] && !one;
@@ -832,13 +1153,13 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 				if (BTIC && !tw_hit && f1_bkind != 2'd2) begin
 					pf_v    <= 1'b1;
 					pf_i    <= f1_pc[BTB_AW+1:2];
-					pf_slot <= f1_bslot;
+					pf_slot <= f1_bslot[0];
 					pf_t    <= t;
 				end
 				if (f1_bkind == 2'd1) begin
 					frw  = 1'b1;
 					frwa = fras_tp + 3'd1;
-					frwd = {f1_pc[31:2], f1_bslot} + 31'd1;
+					frwd = {f1_pc[31:FWL+1], f1_bslot} + 31'd1;
 					fras_tp <= fras_tp + 3'd1;
 					if (fras_n != 4'd8) fras_n <= fras_n + 4'd1;
 				end
@@ -848,8 +1169,8 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 				end
 			end
 		end
-		else if (f1_go) begin
-			f1_v   <= 1'b0;
+		else if (f1_go && !f1_alt) begin
+			if (!alt_go) f1_v <= 1'b0;
 			fpc    <= f1_pc;
 			fnew   <= f1_dem;
 			m_la   <= f1_pc;
@@ -863,9 +1184,9 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 				iw_req <= 1'b1;
 			end
 			else if (x_flt) begin
-				// ATC fault: the long word's words carry it
-				f2_n <= f1_pc[1] ? 2'd1 : 2'd2;
-				for (int i = 0; i < 2; i++) f2_w[i] <= 16'd0;
+				// ATC fault: the chunk's words carry it
+				f2_n <= f1_nsq;
+				for (int i = 0; i < FW; i++) f2_w[i] <= 16'd0;
 				f2_f <= 1'b1; f2_d <= f1_dem; f2_a <= 1'b1;
 				st   <= S_HALT;
 			end
@@ -940,11 +1261,11 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 						lw  = lw0;
 						nla = {m_la[31:2], 2'b00} + 32'd4;
 						if (m_la[1]) begin
-							f2_n    <= 2'd1;
+							f2_n    <= 3'd1;
 							f2_w[0] <= lw[15:0];
 						end
 						else begin
-							f2_n    <= 2'd2;
+							f2_n    <= 3'd2;
 							f2_w[0] <= lw[31:16];
 							f2_w[1] <= lw[15:0];
 						end
@@ -970,11 +1291,11 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 					lw  = lw0;
 					nla = {m_la[31:2], 2'b00} + 32'd4;
 					if (m_la[1]) begin
-						f2_n    <= 2'd1;
+						f2_n    <= 3'd1;
 						f2_w[0] <= lw[15:0];
 					end
 					else begin
-						f2_n    <= 2'd2;
+						f2_n    <= 3'd2;
 						f2_w[0] <= lw[31:16];
 						f2_w[1] <= lw[15:0];
 					end
@@ -987,8 +1308,8 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 					st    <= S_RUN;
 				end
 				else begin
-					f2_n <= m_la[1] ? 2'd1 : 2'd2;
-					for (int i = 0; i < 2; i++) f2_w[i] <= 16'd0;
+					f2_n <= m_la[1] ? 3'd1 : 3'd2;
+					for (int i = 0; i < FW; i++) f2_w[i] <= 16'd0;
 					f2_f <= 1'b1; f2_d <= m_dem; f2_a <= 1'b0;
 					st   <= S_HALT;
 				end
@@ -997,11 +1318,11 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 		S_CI: begin
 			if (busy && b_rvalid && !stale) begin
 				if (m_la[1]) begin
-					f2_n    <= 2'd1;
+					f2_n    <= 3'd1;
 					f2_w[0] <= b_rdata[15:0];
 				end
 				else begin
-					f2_n    <= 2'd2;
+					f2_n    <= 3'd2;
 					f2_w[0] <= b_rdata[31:16];
 					f2_w[1] <= b_rdata[15:0];
 				end
@@ -1027,7 +1348,7 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 				busy  <= 1'b0;
 				stale <= 1'b0;
 				if (!stale) begin
-					f2_n    <= m_la[1] ? 2'd1 : 2'd2;
+					f2_n    <= m_la[1] ? 3'd1 : 3'd2;
 					f2_w[0] <= 16'd0;
 					f2_w[1] <= 16'd0;
 					f2_f <= 1'b1; f2_d <= m_dem; f2_a <= 1'b0;
@@ -1036,7 +1357,7 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 				else st <= S_RUN;
 			end
 			else if (!busy && !b_req_r && !b_gnt && !redir_any && !stop &&
-			         {1'b0, cnt} + {4'd0, f2_n} + {4'd0, f3_n} <= 6'(QN - 2))
+			         {1'b0, cnt} + {3'd0, f2_n} + {3'd0, f3_n} <= 6'(QN - 2))
 				b_req_r <= 1'b1;        // the next long word of the stream
 		end
 		default: ;
@@ -1047,6 +1368,13 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 		// end (the entry is installed); a line fill completes and is
 		// installed; a cache-inhibited read completes and is discarded.
 		//------------------------------------------------------------------
+		if (d_ras_xp) begin
+			frw  = 1'b1;
+			frwa = d_ras_tp;
+			frwd = d_ras;
+			fras_tp <= d_ras_tp;
+			fras_n  <= d_ras_n;
+		end
 		if (redir_any) begin
 			cnt   <= '0;
 			f2_n  <= '0;
@@ -1067,12 +1395,59 @@ qpc_r <= cfl ? {tq[0], 1'b0} + {30'd0, consume_t, 1'b0} : qpc_r + {28'd0, consum
 			qpc_r <= redir_npc;
 			odd   <= redir_npc[0];
 			fnew  <= 1'b1;
+			if (rf0) begin
+				// (this clock was the target's F0: see fa)
+				f1_v    <= 1'b1;
+				f1_btok <= 1'b1;
+				f1_pc   <= fa;
+				f1_s    <= smode;
+				f1_tt0  <= ttr_hit(itt0, fa, smode);
+				f1_tt1  <= ttr_hit(itt1, fa, smode);
+				f1_tce  <= tc_e;
+				// (after a shadow's words this fetch is the lookahead: a
+				// fault on it is speculative, as any fetch after the first)
+				f1_dem  <= !sh_use;
+				f1_hit  <= atc_hit;
+				f1_e    <= atc_e;
+				fnew    <= 1'b0;
+				fpc     <= HL ? {fa[31:3], 3'b000} + 32'd8 : {fa[31:2], 2'b00} + 32'd4;
+			end
+			if (sh_use) begin
+				// the shadow entry's words are the queue (written by the
+				// shift above; its predecode: the ring's writes, and the head)
+				cnt <= 5'(ld_n);
+				tq_n  <= (ld_b != '0) ? 3'd1 : 3'd0;
+			end
 			if (st == S_FILL || st == S_CI) begin
 				if (out_next) stale <= 1'b1;
 				else st <= S_RUN;
 			end
 			if (st == S_HALT) st <= S_RUN;
 		end
+
+		//------------------------------------------------------------------
+		// SHADOW: F3's shadow chunk into its entry; the entries emptied by
+		// every back-end redirect (after a matching one loaded the queue)
+		// and by anything that can change what the cache or the translation
+		// answers -- a chunk on its way then is not kept either (sh_blk)
+		//------------------------------------------------------------------
+		if (sh_blk != 2'd0) sh_blk <= sh_blk - 2'd1;
+		if (SHADOW && f3_alt && f3_n != 3'd0 && sh_blk == 2'd0) begin
+			sh_v[f3_ai] <= 1'b1;
+			sh_n[f3_ai] <= f3_n;
+			for (int j = 0; j < FW; j++) begin
+				sh_w[f3_ai][j] <= f3_w[j];
+				sh_p[f3_ai][j] <= f3_p[j];
+			end
+			sh_s[f3_ai] <= f3_s;
+			sh_b[f3_ai] <= f3_b;
+			sh_t[f3_ai] <= f3_t;
+		end
+		if (redir_v || ic_inv || sn_inv || inv_busy || iatc_flush_all || iatc_flush_page || iatc_wr) begin
+			sh_v <= '0;
+			if (!redir_v) sh_blk <= 2'd3;
+		end
+		if (redir_v) ap_v <= '0;
 
 		//------------------------------------------------------------------
 		// CINV/CPUSH of the instruction cache
@@ -1179,9 +1554,45 @@ always_ff @(posedge clk)
 	end
 // synthesis translate_on
 
+// observation only (SHADOW): what a back-end redirect for a wrong guess
+// found, as one-clock strobes a clock after it, for the perf counters:
+// [0] such a redirect, [1] it loaded a shadow entry, else its path was
+// [2] on its way (F1/F2), [3] a request still waiting for F0, [4] not held
+// at all, with nothing held or waiting for any path (the rest: other paths
+// held); [5] a shadow chunk dropped in F1 (a cache miss, uncachable, a
+// fault or a walk).  The redirect's address and what was held are taken in
+// its clock and compared the clock after (the redirect empties the entries
+// and requests but leaves their addresses; nothing writes an address that
+// clock: alt_go waits for the redirect, and a request pushed then takes
+// only a free slot).
+logic        sx_r, sx_hit, sx_f1, sx_f2, sx_none, sx_drop;
+logic [30:0] sx_pc;
+logic  [1:0] sx_apv, sx_f1i, sx_f2i;
+always_ff @(posedge clk) begin
+	sx_r    <= SHADOW && nreset && redir_v && redir_br;
+	sx_hit  <= sh_use;
+	sx_pc   <= redir_pc[31:1];
+	sx_apv  <= ap_v;
+	sx_f1   <= f1_v && f1_alt;
+	sx_f1i  <= f1_ai;
+	sx_f2   <= f2_alt && f2_n != 3'd0;
+	sx_f2i  <= f2_ai;
+	sx_none <= sh_v == '0 && ap_v == '0 && !(f1_v && f1_alt) &&
+	           !(f2_alt && f2_n != 3'd0) && !(f3_alt && f3_n != 3'd0);
+	sx_drop <= SHADOW && nreset && f1_go && f1_alt && !x_hit;
+end
+wire       sx_way = (sx_f1 && sh_pc[sx_f1i] == sx_pc) || (sx_f2 && sh_pc[sx_f2i] == sx_pc);
+wire       sx_q   = (sx_apv[0] && ap_pc[0] == sx_pc) || (sx_apv[1] && ap_pc[1] == sx_pc);
+wire [5:0] dbg_sx = {sx_drop,
+                     sx_r && !sx_hit && !sx_way && !sx_q && sx_none,
+                     sx_r && !sx_hit && !sx_way && sx_q,
+                     sx_r && !sx_hit && sx_way,
+                     sx_r && sx_hit,
+                     sx_r};
+
 // observation only: what F0/F1 and the miss engine are doing
 logic [11:0] dbg_iw;   // the valid RAMs' write as it was made: {v, ways, set}
-assign dbg_f = {13'd0, f0_go, tw_hit, f1_go, f1_deliver, f1_bkind, f1_bt, f1_v,
+assign dbg_f = {dbg_sx, 7'd0, f0_go, tw_hit, f1_go, f1_deliver, f1_bkind, f1_bt, f1_v,
                 fras_n, fras_tp, fnew, busy, stale, 3'(st),
                 // (bits 96..157: the head of the queue as D1 sees it)
                 12'd0, cnt, qh, qp0.legal, qp0.slow, qp0.b, qp0.tot, qw[1], qw[0],

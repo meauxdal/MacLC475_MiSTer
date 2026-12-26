@@ -1,90 +1,50 @@
-# Project status and release readiness
+# Release readiness
 
-Assessed 2026-11-03 at `b041016` on `codex/small33-lc040`.
+Updated 2026-12-25. Baseline is B04 (843b60a). Performance work is frozen for the first release.
 
-## Status
+## Release candidate changes since B04
 
-Working development candidate; not yet release-ready.
+- `rtl/vram_scan.sv`: a scanout read that landed in the clock of a new line request, with another read in flight, was not counted. The fetch then waited forever and the picture stopped until reset. Seen in simulation only.
+- `MACLC475_DEBUG` is off: no perf counters, DDR3 snapshot or Debug OSD page.
+- The OSD follows the other Mac cores: floppy first, Video and Advanced pages, the same labels. The joystick button definitions are gone; nothing used them.
+- **Floppy Write** (off by default, live) replaces Write Protect on the same status bit, with the opposite meaning.
+- New under Advanced: **Clear PRAM and reset** and **Interrupt (NMI)**.
+- A PRAM image picked while the Mac runs waits for the next reset, with **Changes pending** shown.
+- `MacLC475.sdc` gives the fitter extra margin on the scaler's HDMI paths, its horizontal counter included. That counter was the whole of the miss in the build before B10 (-0.068 ns).
 
-- Mac OS 7.5.3 installs from CD-ROM to SCSI HDD and updates to 7.5.5
-  through three floppy swaps. Reboots, memory changes and HDD persistence
-  are confirmed by guest testing.
-- The small33 LC040 candidate fits: 75% ALMs, 91% RAM blocks; the November 1
-  timing summary reports positive slack. CPU acceptance and a matched
-  resource comparison with the reference remain pending.
-- Directed bus/decode/microcode checks and CPU/machine/MMU elaboration are
-  recorded as passing. CPU execution results remain unrecorded.
-- Floppy catalog corruption is unresolved. Existing regressions do not
-  reproduce it; successful installation does not establish safe writes.
-- V-Integer fails with insufficient failure detail. Performance, broader
-  compatibility and several machine subsystems remain unqualified.
-- One build project and the revised OSD are in place. Deployment requires
-  patched Main, CUDA firmware and a user-supplied Macintosh ROM.
+B05 (dbb00ac) has only the first two changes. It missed timing on the HDMI clock: setup -0.177 ns, 39,584 ALMs.
 
-This review rechecked the local fit/timing summaries and verified 96 preserved
-imports with all 124 imported files present. It did not rerun simulations,
-build Quartus or perform hardware testing. Detailed evidence remains in
-[current direction](CURRENT_DIRECTION.md), [CPU donor](CPU_DONOR.md) and
-[SWIM II trace](SWIM2_TRACE.md).
+## B04 results (36 MB)
 
-## Roadmap and release-candidate checklist
+- Speedometer 4.02 against a Quadra 605: Graphics 0.915, CPU 1.049, Benchmark Mix 0.954, colour average 1.027 (Mono 0.972, Two 0.979, Four 1.025, Eight 1.080, Sixteen 1.078).
+- Norton System Info against a Quadra 700: CPU 0.913, Video 0.963.
+- Fit: 40,436 of 41,910 ALMs, 426 of 553 RAM blocks. Timing met, worst setup +0.002 ns (HDMI).
 
-Work toward a reproducible, data-safe machine before expanding features.
-Keep 25/75 MHz clocks, 4 KiB caches, no FPU and compacted BRAM VRAM fixed.
-Preserve stock sys; keep CPU optimization and faithful VRAM outside this scope.
-The following gates are proposed release criteria, not completed validation.
+## Release plan
 
-### 1. Establish correctness
+Forums and Discord first. The core goes into the official MiSTer distribution after our Main_MiSTer patch is accepted (cff6933, `is_mac_scsi_optimized()` for `maclc475`).
 
-- [ ] Capture the failing floppy sequence on disposable copies, recording
-  RBF, Main and image hashes. Trace decode, RAM commit and host save to
-  locate the incomplete catalog update before changing RTL.
-  Preparation: `scripts/prepare_swim2_capture.ps1`; see `SWIM2_TRACE.md`.
-- [ ] Fix the demonstrated cause and add a regression that reproduces it.
-  Verify guest writes, eject/remount and reboot persistence against saved
-  image contents. Close catalog corruption before declaring writes supported.
-- [ ] Record passing `smoke`, `lc040`, `machine` and `mmu` execution results,
-  alongside the directed checks and confirmation that no FPU is elaborated.
-- [ ] Record V-Integer version, exact symptom and reproduction steps;
-  resolve the fault or establish a supported, evidence-backed limitation.
-- [ ] Compare reference and candidate with matched features and seed 38:
-  LABs, ALMs, RAM blocks, registers and timing. Decide donor acceptance from
-  correctness, guest compatibility and measured resource use.
+## Before release
 
-### 2. Qualify the supported machine
+- [x] Build the candidate. All setup and hold slacks positive. B10 (2fdd616, 2026-12-25, seed 40): worst setup +0.269 ns (HDMI), 75 MHz +0.638, worst hold +0.214, 39,617 ALMs, 420 RAM blocks. The normal report covers the 100 C corner only; a separate check of all four corners is clean too: worst setup +0.121 ns (HDMI) and 75 MHz +0.299, both at slow -40 C, worst hold +0.081 at fast -40 C.
+- [x] Simulation regressions at 0a9ffac (same RTL as B10): CPU, MMU, memory sweep, timing, scanout, sound, PRAM, ADB, VIA and floppy all pass. `tests/tb_dafb_ntsc.sv` fails on its own stale starting value since b3f5713 and passes with that corrected. The video startup guard bench was not run.
+- [ ] Thousands of colors: B10 shows every line one pixel too far right, with the last pixel lost and a stray one at the left. Fixed in `rtl/dafb.sv` after B10 and checked pixel by pixel in `tests/tb_dafb_pixels.sv`; it needs a new build. On that build: timing met, the picture right in Thousands at 640x480p, 640x480i and 512x384p, one Speedometer run level with B10, and the soak.
+- Test B10, the highest tag on both MiSTers. B09 and B11 were second copies of B07 and B08 (which missed timing), deleted from both on 2026-12-25; the next build may be tagged B11 again.
+- [x] One Norton and one Speedometer run match B04. B10 on the living room MiSTer at 36 MB, 2026-12-25: every Norton CPU figure is the same as B04 (0.913 overall) and Video is 0.964 (0.963). Speedometer Graphics 0.916, CPU 1.049, Benchmark Mix 0.954, colour average 1.027 (Mono 0.973, Two 0.978, Four 1.030, Eight 1.079, Sixteen 1.075). The largest Norton drop is DrawText, 0.815 to 0.810.
+- [x] Heap check: `hc` in MacsBug is clean around a save and a quit in Speedometer. B10, 2026-12-25: six checks, all ok, no crash. They were Speedometer after a full run, then the Finder; Speedometer after a save and before a quit, then the Finder after that quit; Speedometer before a save and quit together, then the Finder after that quit. After shutdown, the Machine Records file on living's disk is intact, with the three B10 saves in it (B10, B10a, B10b). A97 crashed here after a save, on the way back to the Finder, with a corrupt Speedometer heap; when the heap went bad and why were never found. The Machine Records file it left unreadable is no clue: the save wrote it correctly, and the crash only kept the Mac from updating the file's length on disk.
+- [ ] Soak: extended normal use on the same RBF without a crash, with cold boots, resets and changes of monitor mode and memory size.
+- [x] Floppy: with Floppy Write off, a disk mounts locked. With it on, on a disposable disk, create a folder, eject, remount and find it there. Elle confirmed floppies working on 2026-12-25.
+- [x] Clear PRAM and reset: the machine restarts on default settings and they stick after a core reload. Elle confirmed it working on 2026-12-25.
+- [x] PRAM image picked while the Mac runs: the Mac keeps running, **Changes pending** shows, and **Apply and reset** brings it up on the new PRAM. Elle confirmed it working on 2026-12-25.
+- [x] Interrupt (NMI): one press enters MacsBug once, and `g` resumes. Used for all six heap checks on B10.
+- [x] CD-ROM mounts and reads with our patched Main. Elle confirmed it on 2026-12-25.
+- [ ] Stock Main 20261203: the Mac starts, and hard disks, floppies, PRAM and the menus work. The CD-ROM drive is expected to be missing: `ncr53c96.sv` only answers as SCSI ID 3 once Main returns the drive's identity block, and stock Main doesn't do that for this core. Check that a CD image picked there does no harm. PRAM confirmed on stock by Elle on 2026-12-25 (bedroom, B10).
+- [ ] The RBF goes in `releases/MacLC475_YYYYMMDD.rbf`, unchanged from the one that was soaked.
 
-- [ ] Define the supported OS, memory, display/depth and media combinations;
-  record pass/fail results against identified RBF and Main builds.
-- [ ] Qualify MEMCjr/PrimeTime timing and SWIM II register behavior, including
-  reset values and parameter readback.
-- [ ] Exercise SCSI and floppy reads/writes, swaps, write protection and
-  error recovery. Rerun relevant host and RTL storage regressions.
-- [ ] Verify audio, serial/MIDI, PRAM persistence, supported video modes,
-  startup behavior, OSD pending settings and apply/reset behavior.
-- [ ] Align the OSD with the latest PPC core: page layout, labels, ordering
-  and navigation for applicable controls. Record the PPC source revision
-  used for comparison and verify the resulting menus on hardware.
-  Source comparison complete against local PPC `0d553b9cd6414a8ce4bc6b389e1d9782f3851234`:
-  shared controls and page order match; monitor labels aligned. Empty pages
-  stay omitted. Hardware menu verification remains pending.
-- [ ] Repeat installation, cold boots, resets and representative sustained
-  application use. Record performance against a stated reference; distinguish
-  compatibility failures from expected LC040/no-FPU limitations.
+## Known limits
 
-### 3. Freeze and package a candidate
-
-- [ ] Build the selected source revision with Quartus 17.0.2; review warnings,
-  timing constraints and final fit/timing. Elle runs full builds and long tests.
-- [ ] Confirm sys matches the intended upstream revision and recheck imports.
-- [ ] Verify a fresh setup using the documented firmware/ROM prerequisites,
-  both Main patches, media paths and migration instructions. Identify the
-  source revision and build procedure for the distributed Main binary.
-- [ ] Package the RBF and compatible Main with source revisions, hashes,
-  setup instructions, required notices and concise known limitations.
-- [ ] Retest the packaged artifacts on hardware. Tag an RC only after the
-  gates pass, with no unexplained data corruption or blocking failures in
-  the declared support matrix. Track deferred features explicitly.
-
-The immediate next milestone is a reproducible floppy failure capture and
-recorded CPU execution results. Release candidacy follows qualification;
-another successful fit alone does not establish it.
+- No CD-ROM drive without our Main patch.
+- No FPU, as in the LC 475's 68LC040.
+- 68 and 100 MB need a 128 MB SDRAM module. Smaller modules fall back to 36 MB.
+- No sound input, LocalTalk or expansion slot.
+- Ethernet and MT32-pi are compiled out for room.

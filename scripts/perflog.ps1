@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Elle Ball
+
 # perflog.ps1 -- record the perf counters over SSH, then print the report.
 #
 #   .\scripts\perflog.ps1                 # record until Ctrl-C
@@ -17,7 +20,9 @@ param(
     [string]$MiSTer = 'mister-bedroom',
     [double]$Seconds = 0,
     [double]$Interval = 1.0,
-    [string]$Name = 'capture'
+    [string]$Name = 'capture',
+    [switch]$EarlyShadow,
+    [switch]$Recovery
 )
 
 $repo   = Split-Path -Parent $PSScriptRoot
@@ -46,7 +51,10 @@ finally {
     if (Test-Path $csv) { $rows = (Get-Content $csv | Measure-Object -Line).Lines - 1 }
     Write-Host "Stopped: $rows samples in $csv"
     if ($rows -ge 3) {
-        $report = python (Join-Path $PSScriptRoot 'perf_report.py') $csv
+        $options = @()
+        if ($EarlyShadow) { $options += '--early-shadow' }
+        if ($Recovery) { $options += '--recovery' }
+        $report = python (Join-Path $PSScriptRoot 'perf_report.py') $csv @options
         $report | Out-File -Encoding utf8 $txt
         $report | Write-Host
         Write-Host "Report saved to $txt"
